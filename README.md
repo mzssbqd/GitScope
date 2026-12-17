@@ -52,12 +52,13 @@ GitScope 是简体中文的 macOS 菜单栏应用。它根据 Codex 桌面端的
 ```sh
 scripts/build.sh test
 scripts/build.sh release
-scripts/verify-bundle.py tmp/build/Build/Products/Release/GitScope.app --idle 20 --switches 20
+scripts/verify-bundle.py tmp/build/Build/Products/Release/GitScope.app --idle 20 --switches 20 --background-rounds 10
 scripts/package.sh outputs/local-check
 ```
 
 - `scripts/build.sh debug` 生成调试版。构建及 XCTest 结果位于 `tmp/build/`。也可用 Xcode 打开 `GitScope.xcodeproj`，选择 GitScope scheme 和 My Mac。
 - 验收脚本使用 Python 3 标准库、系统 Git 和临时 SQLite 数据库，启动同一个应用二进制的隔离验收模式。显示密度写入本次测试独有的随机 UserDefaults 域，重启核对后清除该测试键。测试进程禁止激活，弹窗透明并置于桌面下层，操作限于测试进程内部。可加 `--capture tmp/validation/views` 离屏渲染模拟界面。测试不会切换真实会话、向其他程序发送按键或注册登录启动。
+- `--idle` 指定空闲测量秒数，`--switches` 指定模拟路由切换次数。`--background-rounds` 可设为正偶数，额外在每轮向后台临时工作树提交一条记录，检查菜单栏目标、回到该会话时的提交摘要与主线程响应。
 - 打包脚本从干净的本地提交构建，检查版本与签名，解压后逐文件比对。参数是一个尚不存在的输出目录，默认 `outputs/GitScope`。已有交付物不会被覆盖。压缩包和校验文件放在一起，在其目录内用 `shasum -a 256 -c GitScope-1.0.0-macOS-arm64.zip.sha256` 核验。
 - 新增或移动 Swift 文件后可用本机已有的 XcodeGen 2.46 运行 `xcodegen generate`，将 `project.yml` 和生成的工程共同纳入版本管理。直接构建已提交的工程不依赖 XcodeGen。
 

@@ -280,6 +280,50 @@ def detached_twins(client, fixture, key, choose=False, capture_to=None):
     assert not selected["branches"] and selected["dirty"] == [int(key == "E")], selected
 
 
+def background_rounds(client, fixture, rounds):
+    """Keep inspecting A in the overview. Commit to whichever checkout the menu has left."""
+    sides = [("A", "Aurora", "main", fixture.a), ("B", "Atlas-work", "feature/layout", fixture.b)]
+    assert client.query("overview")["overview"]
+    shown = client.query("show-popover")
+    assert shown["shown"] and shown["transparent"]
+    client.wait(lambda r: r["overview"] and not r["loading"])
+    start = client.query("metrics")
+    rss = [round(client.usage()[1], 2)]
+    latencies = []
+    checks = 0
+    panels = 0
+    for n in range(rounds):
+        key, name, branch, _ = sides[n % 2]
+        other, target, following_branch, repo = sides[(n + 1) % 2]
+        for i in range(12):
+            (repo / "background.txt").write_text("%d-%d" % (n, i))
+        git(repo, "add", "--", "background.txt")
+        git(repo, "commit", "--only", "-qm", "test: background %d" % n, "--", "background.txt")
+        # Let FSEvents deliver the commit to the open inspector or the active group's shared refs.
+        for _ in range(6):
+            time.sleep(.075)
+            sample = client.query()
+            assert sample["overview"] and sample["session"] == fixture.ids[key], sample
+            assert sample["confirmed"] == [name] and sample["branches"] == [branch], sample
+            assert name in sample["visibleLabel"], sample
+            checks += 1
+            panels += int("panelHeight" in sample)
+        fixture.select(other)
+        before = time.monotonic()
+        client.target(target, following_branch)
+        latencies.append(1000 * (time.monotonic() - before))
+        summary = client.wait(lambda r: r["summaries"])
+        assert "新增 1 条提交" in summary["summaries"][0], summary
+        if (n + 1) % 10 == 0 or n + 1 == rounds:
+            rss.append(round(client.usage()[1], 2))
+    metrics = client.query("metrics")
+    assert client.query("hide-popover")["closed"]
+    client.query("close")
+    return dict(commits=rounds, focusChecks=checks, panelChecks=panels, settledMs=percentile(latencies),
+                rssMiB=rss, git=metrics["commands"] - start["commands"],
+                timer={k: metrics[k] for k in ("samples","maxInterval","p95Interval","over50","over100")})
+
+
 def capture(client, destination, name):
     if not destination:
         return
@@ -336,11 +380,10 @@ def exercise(executable, fixture, options):
                 client.wait(lambda r: r.get("patch") is False)
                 capture(client, options.capture, "untracked")
                 assert client.query("next")["selected"]
-        if options.capture:
-            for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
-                client.query(command)
-                time.sleep(.18)
-                capture(client, options.capture, command)
+        for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
+            client.query(command)
+            time.sleep(.18)
+            capture(client, options.capture, command)
         client.query("overview")
         client.query("small")
         time.sleep(.15)
@@ -414,6 +457,8 @@ def exercise(executable, fixture, options):
         summary = client.wait(lambda r: r["summaries"])
         assert "新增 1 条提交" in summary["summaries"][0], summary
         result["backgroundAndReturn"] = True
+        if options.background_rounds:
+            result["backgroundRounds"] = background_rounds(client, fixture, options.background_rounds)
         old = client.query()
         before = time.monotonic()
         for i in range(30):
@@ -450,7 +495,6 @@ def exercise(executable, fixture, options):
         result["largeRSSMiB"] = round(client.usage()[1], 2)
         result["largeTimer"] = {k: v for k, v in client.query("metrics").items()
                                  if k in ("samples","maxInterval","p95Interval","over50","over100")}
-        capture(client, options.capture, "large")
         # Jump far enough to force table-cell reuse, then verify the large patch reloads.
         # Timers exclude PNG rendering and the earlier cold window presentation.
         client.query("metrics")
@@ -473,6 +517,7 @@ def exercise(executable, fixture, options):
         assert client.query("first-row")["selected"]
         client.wait(lambda r: r.get("rows") == 5001 and r.get("patch"))
         result["largePatchReloadMs"] = round(1000 * (time.monotonic() - before), 2)
+        capture(client, options.capture, "large")
         client.query("close")
         fixture.select("A")
         client.target("Aurora", "main")
@@ -512,10 +557,14 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--idle", type=float, default=20)
     parser.add_argument("--switches", type=int, default=20)
+    parser.add_argument("--background-rounds", type=int, default=0,
+                        help="even count of additional switches with commits to the inactive checkout")
     parser.add_argument("--capture", type=Path)
     args = parser.parse_args()
     if args.switches < 2 or args.idle < 1:
         parser.error("at least two switches and one second of idle sampling required")
+    if args.background_rounds < 0 or args.background_rounds % 2:
+        parser.error("--background-rounds must be zero or a positive even number")
     if args.capture:
         args.capture.mkdir(parents=True, exist_ok=True)
     executable = args.bundle.resolve() / "Contents/MacOS/GitScope"

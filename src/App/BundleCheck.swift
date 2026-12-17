@@ -140,6 +140,10 @@ final class BundleCheck {
                     }
                     if let settings = app.settingsWindow?.contentView { try render(settings, name: "settings") }
                 case "metrics":
+                    // Finish any pending long interval here. Reset the timestamp too, so
+                    // rendering or cold layout before the boundary cannot leak into the next phase.
+                    let boundary = ProcessInfo.processInfo.systemUptime
+                    if boundary - last > 0.016 { beats.append((boundary - last) * 1000) }
                     let sorted = beats.sorted()
                     output["samples"] = sorted.count
                     output["maxInterval"] = sorted.last ?? 0
@@ -147,6 +151,7 @@ final class BundleCheck {
                     output["over50"] = sorted.filter { $0 > 50 }.count
                     output["over100"] = sorted.filter { $0 > 100 }.count
                     beats.removeAll(keepingCapacity: true)
+                    last = boundary
                 case "check":
                     let items = await model.inspect()
                     output["health"] = items.allSatisfy(\.ok)
