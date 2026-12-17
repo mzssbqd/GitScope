@@ -214,6 +214,46 @@ final class ScopeModelTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: saved), original)
     }
 
+    func testOverviewKeepsBranchAndConflictCountsWhenFileListsAreEvicted() async throws {
+        let (owner, reader, _, _, first, _) = try fixture()
+        owner.stop()
+        let trees = (0..<64).map { index -> Worktree in
+            let root = first.root + "/project-\(index)"
+            return Worktree(root: root, gitDir: root + "/.git", commonDir: root + "/.git")
+        }
+        let coordinator = RefreshCoordinator { tree in
+            let conflict = FileChange(rawPath: Data("conflict.txt".utf8), index: "U", working: "U")
+            let changed = FileChange(rawPath: Data("change.txt".utf8), index: ".", working: "M")
+            return GitSnapshot(tree: tree, branch: tree.name, head: "sample", upstream: .none,
+                               files: [conflict, changed], stash: 0, commits: [])
+        }
+        let model = ScopeModel(store: owner.store, reader: reader, preferences: Preferences(nil),
+                               coordinator: coordinator, watchEnabled: false)
+        defer { model.stop() }
+        let group = ProjectGroup(directory: first.root, trees: trees, nested: false)
+        model.library.setProject(group)
+        model.validated.formUnion(trees)
+        model.setOverviewVisible(true)
+        try await ready { model.loading.isEmpty }
+        XCTAssertEqual(model.snapshots.count, 48)
+        XCTAssertEqual(model.compactStatus.count, 16)
+        for tree in trees {
+            XCTAssertEqual(model.overviewStatus(tree)?.fileCount, 2)
+            XCTAssertEqual(model.overviewStatus(tree)?.conflicts, 1)
+            XCTAssertEqual(model.overviewStatus(tree)?.branchLabel, tree.name)
+        }
+        let evicted = try XCTUnwrap(model.compactStatus.keys.first)
+        XCTAssertNil(model.snapshots[evicted])
+        XCTAssertNil(model.focusedSnapshot(evicted))
+        model.browse(evicted)
+        try await ready { model.snapshots[evicted]?.files.count == 2 }
+        XCTAssertEqual(model.browsing, evicted)
+        XCTAssertNil(model.compactStatus[evicted])
+        model.removeProject(group)
+        XCTAssertTrue(model.compactStatus.isEmpty)
+        XCTAssertTrue(model.snapshots.isEmpty)
+    }
+
     func testInvalidatedPinAndExcludedProjectDoNotShowNumbers() async throws {
         let (model, _, first, _, tree, _) = try fixture()
         defer { model.stop() }

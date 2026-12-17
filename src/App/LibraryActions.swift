@@ -120,6 +120,7 @@ extension ScopeModel {
             loading.remove(tree)
             needsReread.remove(tree)
             snapshots[tree] = nil
+            compactStatus[tree] = nil
             errors[tree] = nil
             validated.remove(tree)
             Task { await coordinator.invalidate(tree) }
@@ -135,6 +136,7 @@ extension ScopeModel {
         validated.removeAll()
         if let browsing, !library.allows(browsing) { self.browsing = nil }
         snapshots = snapshots.filter { library.allows($0.key) }
+        compactStatus = compactStatus.filter { library.allows($0.key) }
         errors = errors.filter { library.allows($0.key) }
         if let tree = library.pinned { showPinned(tree) }
         else {

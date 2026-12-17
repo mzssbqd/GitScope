@@ -244,7 +244,7 @@ struct TreeSnippet: View {
     var focused = false
 
     var body: some View {
-        let snapshot = focused ? model.focusedSnapshot(tree) : model.snapshots[tree]
+        let snapshot = focused ? model.focusedSnapshot(tree).map(WorktreeSummary.init) : model.overviewStatus(tree)
         HStack(spacing: 10) {
             Image(systemName: tree.isLinked ? "arrow.triangle.branch" : tree.isBare ? "archivebox" : "folder")
                 .frame(width: 18).foregroundStyle(Color.accentColor)
@@ -266,10 +266,10 @@ struct TreeSnippet: View {
                     Label("\(snapshot.conflicts)", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red).font(.caption)
                 } else if !tree.isBare {
-                    if snapshot.files.isEmpty {
+                    if snapshot.fileCount == 0 {
                         Image(systemName: "checkmark.circle").foregroundStyle(.green).accessibilityLabel("工作区干净")
                     } else {
-                        Text("• \(snapshot.files.count)").font(.callout.monospacedDigit().weight(.semibold))
+                        Text("• \(snapshot.fileCount)").font(.callout.monospacedDigit().weight(.semibold))
                             .foregroundStyle(.orange).accessibilityLabel(snapshot.headline)
                     }
                 }

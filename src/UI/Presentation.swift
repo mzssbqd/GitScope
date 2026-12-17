@@ -58,13 +58,17 @@ extension Worktree {
     }
 }
 
-extension GitSnapshot {
+extension WorktreeSummary {
     var headline: String {
-        if tree.isBare { return "裸仓库 · 无工作区" }
-        if conflicts > 0 { return "\(conflicts) 个冲突 · \(files.count) 个文件有改动" }
-        if files.isEmpty { return "工作区干净" }
-        return "\(files.count) 个文件有改动"
+        if isBare { return "裸仓库 · 无工作区" }
+        if conflicts > 0 { return "\(conflicts) 个冲突 · \(fileCount) 个文件有改动" }
+        if fileCount == 0 { return "工作区干净" }
+        return "\(fileCount) 个文件有改动"
     }
+}
+
+extension GitSnapshot {
+    var headline: String { WorktreeSummary(self).headline }
 
     var tone: Color {
         if tree.isBare { return .secondary }

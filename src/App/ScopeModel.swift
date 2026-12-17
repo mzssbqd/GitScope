@@ -29,6 +29,7 @@ final class ScopeModel {
     var diagnostics = DiagnosticLog()
     var windowInfo: WindowEvidence?
     var snapshots: [Worktree: GitSnapshot] = [:]
+    var compactStatus: [Worktree: WorktreeSummary] = [:]
     var errors: [Worktree: String] = [:]
     var loading = Set<Worktree>()
     var confirmed = Set<Worktree>()

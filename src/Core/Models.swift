@@ -91,6 +91,21 @@ struct GitSnapshot: Equatable, Sendable {
     }
 }
 
+/// Sidebar filtering must not keep thousands of FileChange records alive for each project.
+struct WorktreeSummary: Equatable, Sendable {
+    let isBare: Bool
+    let branchLabel: String
+    let fileCount: Int
+    let conflicts: Int
+
+    init(_ snapshot: GitSnapshot) {
+        isBare = snapshot.tree.isBare
+        branchLabel = snapshot.branchLabel
+        fileCount = snapshot.files.count
+        conflicts = snapshot.conflicts
+    }
+}
+
 enum GitDiff: Equatable, Sendable {
     case text(String, truncated: Bool)
     case notice(String)

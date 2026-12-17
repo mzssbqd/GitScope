@@ -283,15 +283,15 @@ struct ProjectSidebar: View {
     }
 
     private func matches(_ tree: Worktree) -> Bool {
-        let snapshot = model.snapshots[tree]
+        let snapshot = model.overviewStatus(tree)
         let search = browser.search.trimmingCharacters(in: .whitespacesAndNewlines)
         let match = search.isEmpty || tree.root.localizedCaseInsensitiveContains(search) ||
             snapshot?.branchLabel.localizedCaseInsensitiveContains(search) == true
         guard match else { return false }
         switch browser.filter {
         case .all: return true
-        case .dirty: return model.errors[tree] == nil && snapshot?.files.isEmpty == false
-        case .conflicts: return model.errors[tree] == nil && (snapshot?.conflicts ?? 0) > 0
+        case .dirty: return (snapshot?.fileCount ?? 0) > 0
+        case .conflicts: return (snapshot?.conflicts ?? 0) > 0
         }
     }
 }

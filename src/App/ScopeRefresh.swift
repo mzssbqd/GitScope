@@ -1,6 +1,11 @@
 import Foundation
 
 extension ScopeModel {
+    func overviewStatus(_ tree: Worktree) -> WorktreeSummary? {
+        guard errors[tree] == nil else { return nil }
+        return snapshots[tree].map(WorktreeSummary.init) ?? compactStatus[tree]
+    }
+
     func focusedSnapshot(_ tree: Worktree) -> GitSnapshot? {
         guard confirmed.contains(tree), errors[tree] == nil, focus.targets.contains(tree) else { return nil }
         return snapshots[tree]
@@ -30,6 +35,7 @@ extension ScopeModel {
                 guard let self, !Task.isCancelled, ledger.accept(ticket, tree: value.tree) else { return }
                 if validated.insert(tree).inserted && overviewVisible && browsing == tree { updateWatch() }
                 snapshots[tree] = value
+                if compactStatus[tree] != nil { compactStatus[tree] = nil }
                 errors[tree] = nil
                 if active && focus.targets.contains(tree) {
                     let first = confirmed.insert(tree).inserted
@@ -70,11 +76,20 @@ extension ScopeModel {
         reading[tree] = nil
         loading.remove(tree)
         if needsReread.remove(tree) != nil { request(tree, priority: focus.targets.contains(tree)) }
-        // Keep a bounded working set even when old projects have very large status listings.
+        // Only the menu and the open inspector need complete snapshots. Keep counts
+        // and branch labels when dropping the file list so filters stay accurate.
         if snapshots.count > 48 {
-            let keep = Set(focus.targets + focus.candidates + pickerChoices + [browsing].compactMap { $0 })
-            let old = snapshots.values.filter { !keep.contains($0.tree) }.min { $0.readAt < $1.readAt }
-            if let old { snapshots[old.tree] = nil }
+            let keep = Set(focus.targets + [browsing].compactMap { $0 })
+            let overflow = snapshots.count - 48
+            let oldest = snapshots.values.filter { !keep.contains($0.tree) }.sorted { $0.readAt < $1.readAt }
+            for old in oldest.prefix(overflow) {
+                compactStatus[old.tree] = WorktreeSummary(old)
+                snapshots[old.tree] = nil
+            }
+            if compactStatus.count > 128 && compactStatus.count.isMultiple(of: 64) {
+                let visible = Set(knownTrees + pickerChoices)
+                compactStatus = compactStatus.filter { visible.contains($0.key) }
+            }
         }
     }
 
