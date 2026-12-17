@@ -6,7 +6,8 @@ struct Worktree: Hashable, Codable, Sendable, Identifiable {
     let gitDir: String
     let commonDir: String
     var isBare: Bool = false
-    var id: String { root + "\u{0}" + gitDir + "\u{0}" + commonDir }
+    var repositoryIdentity: String? = nil
+    var id: String { [root, gitDir, commonDir, repositoryIdentity ?? ""].joined(separator: "\u{0}") }
     var isLinked: Bool { !isBare && gitDir != commonDir }
     var name: String { URL(fileURLWithPath: root).lastPathComponent }
     var kind: String { isBare ? "裸仓库" : (isLinked ? "独立工作树" : "主工作树") }
