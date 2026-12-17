@@ -1,0 +1,14 @@
+.DS_Store
+/tmp/
+/outputs/
+/.build/
+/.swiftpm/
+/DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.log
+.env
+.env.*
+*.p12
+*.mobileprovision
