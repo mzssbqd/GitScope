@@ -293,6 +293,23 @@ final class WorkspaceResolverTests: XCTestCase {
         XCTAssertEqual(selected(valid), [outside])
     }
 
+    func testNarrowUserChoiceUnderUnscannableParentDoesNotScanParent() async throws {
+        let allowed = try await tree("whitelist/project")
+        let outside = try await tree("other")
+        let options = ScanOptions(allowedRoots: [allowed.root])
+        let parent = session()
+        let automatic = try await resolver.resolve(parent, binding: nil, options: options, force: true)
+        guard case .unavailable = automatic else { return XCTFail("Unapproved parent must be left alone") }
+        let manual = SessionBinding(session: parent, trees: [allowed])
+        let recovered = try await resolver.resolve(parent, binding: manual, options: options, force: true)
+        XCTAssertEqual(selected(recovered), [allowed])
+        let forbidden = SessionBinding(session: parent, trees: [outside])
+        let blocked = try await resolver.resolve(parent, binding: forbidden, options: options, force: true)
+        guard case .unavailable = blocked else { return XCTFail("Bound target crossed allowed scope") }
+        let calls = await probe.calls
+        XCTAssertEqual(calls, [allowed.root])
+    }
+
     func testPartialScanAndUnconfirmedAttachment() async throws {
         let good = try await tree("group/good")
         let bad = try await tree("group/bad")

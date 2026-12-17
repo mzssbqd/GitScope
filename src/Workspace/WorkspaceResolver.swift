@@ -113,9 +113,21 @@ actor WorkspaceResolver {
         let evidence = SessionBinding.resolvePaths(session)
         let result: Resolution
         do {
-            let cwd = try scope.directory(session.cwd)
-            result = try await resolve(session, cwd: cwd, previous: previous, explicit: explicit != nil,
-                                       evidence: evidence, scope: scope, force: force)
+            switch Result(catching: { try scope.directory(session.cwd) }) {
+            case .success(let cwd):
+                result = try await resolve(session, cwd: cwd, previous: previous, explicit: explicit != nil,
+                                           evidence: evidence, scope: scope, force: force)
+            case .failure(let issue):
+                guard let choice = explicit, !choice.trees.isEmpty, choice.cwd == session.cwd,
+                      Set(choice.attachments) == Set(session.attachments), choice.resolvedPaths == evidence,
+                      let base = WorkspaceScope.canonical(session.cwd),
+                      choice.trees.allSatisfy({ $0.root != base && WorkspaceScope.contains($0.root, in: base) })
+                else { throw issue }
+                // Home, a volume root or a parent outside the allowed list must never be scanned.
+                // An explicitly chosen, narrower descendant can be validated on its own.
+                let verified = try await validate(choice.trees, scope: scope)
+                result = .selected(choice.trees, reason: describe("已核对手动选择的子目录", verified))
+            }
         } catch {
             try propagateCancellation(error)
             result = .unavailable(error.localizedDescription)
