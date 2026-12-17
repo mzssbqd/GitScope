@@ -1,0 +1,61 @@
+name: GitScope
+options:
+  bundleIdPrefix: local.gitscope
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: targeted
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_HARDENED_RUNTIME: YES
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: 1
+    GITSCOPE_REVISION: development
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+targets:
+  GitScope:
+    type: application
+    platform: macOS
+    sources:
+      - path: src
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.gitscope.app
+        INFOPLIST_FILE: src/Info.plist
+        PRODUCT_NAME: GitScope
+    dependencies:
+      - sdk: libsqlite3.tbd
+  GitScopeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: src
+        excludes:
+          - App/Entry.swift
+          - Info.plist
+          - Resources
+      - path: tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.gitscope.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) TESTING
+    dependencies:
+      - sdk: libsqlite3.tbd
+schemes:
+  GitScope:
+    build:
+      targets:
+        GitScope: all
+        GitScopeTests: [test]
+    test:
+      targets:
+        - GitScopeTests
+      gatherCoverageData: false

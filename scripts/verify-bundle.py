@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Exercise a signed macOS executable from a disposable local workspace, without activating its windows."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import select
+import shutil
+import sqlite3
+import statistics
+import subprocess
+import tempfile
+import time
+import uuid
+
+GIT = "/usr/bin/git"
+OWNER = "electron-owner-atoms:" + "e" * 64
+
+
+def percentile(values):
+    ordered = sorted(values)
+    return dict(n=len(values), median=round(statistics.median(values), 2),
+                p95=round(ordered[math.ceil(.95 * len(values)) - 1], 2), max=round(max(values), 2))
+
+
+def git(path, *args):
+    environment = dict(HOME=str(path), PATH="/usr/bin:/bin", LC_ALL="C", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="",
+                       GIT_AUTHOR_NAME="GitScope Tests", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                       GIT_COMMITTER_NAME="GitScope Tests", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+    subprocess.run([GIT, "--no-optional-locks", "-C", str(path), "-c", "core.hooksPath=/dev/null",
+                    "-c", "commit.gpgSign=false", *args], check=True, env=environment,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=15)
+
+
+def repository(path, branch="main"):
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", branch)
+    (path / "Timeline.swift").write_text("let interval = 300\nlet limit = 20\n")
+    (path / "README.md").write_text("# Aurora\n\n本地应用示例\n")
+    git(path, "add", ".")
+    git(path, "commit", "-qm", "feat: add local timeline")
+    return path
+
+
+def digest(*paths):
+    # Include the working directory, index, refs, hooks, configuration and object bytes.
+    result = hashlib.sha256()
+    for root in paths:
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                result.update(os.fsencode(path.relative_to(root)))
+                result.update(b"\0")
+                result.update(hashlib.sha256(path.read_bytes()).digest())
+    return result.hexdigest()
+
+
+class Fixture:
+    def __init__(self, root):
+        self.root = root
+        (root / "fixture").write_text("isolated-gitscope")
+        self.a = repository(root / "Aurora")
+        self.main = repository(root / "Atlas", "trunk")
+        self.b = root / "Atlas-work"
+        git(self.main, "worktree", "add", "-qb", "feature/layout", str(self.b))
+        git(self.a, "switch", "-qc", "feature/time")
+        (self.a / "Clock.swift").write_text("let tz = \"Asia/Shanghai\"\n")
+        git(self.a, "add", "Clock.swift")
+        git(self.a, "commit", "-qm", "feat(clock): display the local time")
+        git(self.a, "switch", "-q", "main")
+        (self.a / "README.md").write_text("# Aurora\n\n时间轴中的本地项目\n")
+        git(self.a, "commit", "-qam", "docs: explain timeline behavior")
+        git(self.a, "merge", "--no-ff", "-q", "-m", "Merge clock support", "feature/time")
+        (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 20\n")
+        git(self.a, "add", "Timeline.swift")
+        (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 42\n")
+        (self.a / "README.md").write_text("# Aurora\n\n在本机整理项目\n+ 支持独立工作树\n")
+        (self.a / "说明 · 新增.md").write_text("untracked content never shown")
+        self.parent = root / "Projects"
+        for name in ["AuroraUI", "CloudBridge", "CodexTools", "Library", "MicroServer", "Reader", "WebFront"]:
+            repository(self.parent / name)
+        self.large = repository(root / "Wide")
+        for n in range(5000):
+            (self.large / ("new-%05d.txt" % n)).touch()
+        (self.large / "Timeline.swift").write_text("let interval = 300\n" + "  修改预览\n" * 67000)
+        self.meta = root / "metadata"
+        self.meta.mkdir()
+        self.route_db = sqlite3.connect(str(self.meta / ".codex-global-state.sqlite"))
+        self.route_db.execute("CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)")
+        self.route_db.execute("INSERT INTO settings VALUES (?, 'desktop-last-route-v1', '')", (OWNER,))
+        self.thread_db = sqlite3.connect(str(self.meta / "state_5.sqlite"))
+        self.thread_db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, name TEXT, archived INTEGER)")
+        self.thread_db.execute("CREATE TABLE thread_attachments(thread_id TEXT, attachment_type TEXT, payload TEXT)")
+        self.ids = {}
+        for key, repo in [("A", self.a), ("B", self.b), ("C", self.parent), ("D", self.parent), ("L", self.large)]:
+            thread = str(uuid.uuid4())
+            self.ids[key] = thread
+            self.thread_db.execute("INSERT INTO threads VALUES (?, ?, ?, 0)", (thread, str(repo), "改进时间轴的本地刷新"))
+        self.thread_db.commit()
+        self.select("A")
+
+    def select(self, key):
+        value = "/local/" + self.ids[key] if key in self.ids else key
+        if key == "B":
+            value = {"route": value, "row": {"sidebarThreadLocationId": "custom:%s:%s" % (uuid.uuid4(), uuid.uuid4())}}
+        self.route_db.execute("UPDATE settings SET value = ? WHERE scope = ?", (json.dumps(value), OWNER))
+        self.route_db.commit()
+
+    def close(self):
+        self.thread_db.close()
+        self.route_db.close()
+
+
+class Client:
+    def __init__(self, executable, fixture):
+        self.root = fixture.root
+        self.stderr = open(self.root / "stderr.log", "ab")
+        self.start_time = time.monotonic()
+        self.process = subprocess.Popen([str(executable), "--verify-bundle", str(self.root)],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
+                                        text=True, encoding="utf-8", cwd=self.root, bufsize=1)
+        self.ready = self.response()
+        assert self.ready["ready"]
+
+    def response(self):
+        if not select.select([self.process.stdout], [], [], 20)[0]:
+            raise TimeoutError("packaged GitScope did not respond within 20 seconds")
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError("GitScope closed its output; exit code %s" % self.process.poll())
+        result = json.loads(line)
+        if result.get("activated") or "failure" in result:
+            raise RuntimeError(result)
+        return result
+
+    def query(self, command="inspect"):
+        self.process.stdin.write(command + "\n")
+        self.process.stdin.flush()
+        return self.response()
+
+    def wait(self, predicate, timeout=10):
+        end = time.monotonic() + timeout
+        while True:
+            info = self.query()
+            if predicate(info):
+                return info
+            if time.monotonic() > end:
+                raise AssertionError("timeout, last response " + str(info))
+            time.sleep(.012)
+
+    def target(self, name, branch=None):
+        info = self.wait(lambda r: r["targets"] == [name] and r["confirmed"] == [name] and
+                          name in r["visibleLabel"] and not r["loading"])
+        if branch:
+            assert info["branches"] == [branch], info
+        assert info["watching"] and not info["errors"], info
+        return info
+
+    def usage(self):
+        cpu, rss = subprocess.check_output(["/bin/ps", "-p", str(self.process.pid), "-o", "time=,rss="],
+                                            text=True).strip().split()
+        seconds = 0.0
+        for value in cpu.split(":"):
+            seconds = seconds * 60 + float(value)
+        return seconds, int(rss) / 1024
+
+    def finish(self):
+        if self.process.poll() is None:
+            try:
+                assert self.query("quit")["quit"]
+                assert self.process.wait(8) == 0
+            finally:
+                if self.process.poll() is None:
+                    self.process.terminate()
+                    self.process.wait(8)
+        self.stderr.close()
+
+
+def measure_idle(client, seconds):
+    time.sleep(.7)
+    client.query("metrics")
+    start = client.query()
+    cpu, first = client.usage()
+    before = time.monotonic()
+    time.sleep(seconds)
+    after, last = client.usage()
+    duration = time.monotonic() - before
+    end = client.query("metrics")
+    return dict(seconds=round(duration, 2), cpuPercent=round((after - cpu) * 100 / duration, 3),
+                rssMiB=[round(first, 2), round(last, 2)], git=end["commands"] - start["commands"],
+                timer={k: end[k] for k in ["samples", "maxInterval", "p95Interval", "over50", "over100"]})
+
+
+def capture(client, destination, name):
+    if not destination:
+        return
+    client.query("capture")
+    for item in ("overview", "settings", "popover"):
+        source = client.root / (item + ".png")
+        if source.exists():
+            shutil.copyfile(source, destination / (name + "-" + item + ".png"))
+
+
+def exercise(executable, fixture, options):
+    result = {}
+    start_hash = digest(fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large)
+    client = Client(executable, fixture)
+    try:
+        first = client.target("Aurora", "main")
+        result.update(revision=client.ready["revision"], startMs=round((time.monotonic() - client.start_time) * 1000, 2))
+        assert first["dirty"] == [3], first
+        assert client.query("check")["health"]
+        result["idle"] = measure_idle(client, options.idle)
+        assert result["idle"]["git"] == 0, result
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        result["firstViewMs"] = {}
+        for command in ["popover", "overview", "history", "related", "settings"]:
+            state = client.query(command)
+            result["firstViewMs"][command] = round(state["elapsed"], 2)
+            if command == "popover":
+                assert 300 < state["popoverWidth"] < 460 and 100 < state["popoverHeight"] < 750, state
+            if command in ("overview", "settings"):
+                assert state[command], state
+            time.sleep(.30)
+            capture(client, options.capture, command)
+        if options.capture:
+            for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
+                client.query(command)
+                time.sleep(.18)
+                capture(client, options.capture, command)
+        client.query("overview")
+        client.query("small")
+        time.sleep(.15)
+        capture(client, options.capture, "small")
+        client.query("wide")
+        client.query("metrics")
+        ui = []
+        for _ in range(8):
+            for command in ("popover", "next", "next", "next", "history", "overview", "settings"):
+                ui.append(client.query(command)["elapsed"])
+                time.sleep(.055)
+        result["interactionMs"] = percentile(ui)
+        result["interactionTimer"] = {k: v for k, v in client.query("metrics").items()
+                                      if k in ("samples","maxInterval","p95Interval","over50","over100")}
+        client.query("close")
+        client.wait(lambda r: not r["loading"])
+        assert start_hash == digest(fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large)
+        result["readOnly"] = True
+        latencies = []
+        for i in range(options.switches):
+            key = "B" if i % 2 == 0 else "A"
+            name, branch = (("Atlas-work", "feature/layout") if key == "B" else ("Aurora", "main"))
+            # Vary the phase relative to the fixed poll interval to cover both short and long waits.
+            time.sleep((i * 73 % 382) / 1000)
+            fixture.select(key)
+            before = time.monotonic()
+            client.target(name, branch)
+            latencies.append((time.monotonic() - before) * 1000)
+        result["mockDatabaseToLabelMs"] = percentile(latencies)
+        result["latenciesMs"] = [round(n, 2) for n in latencies]
+        assert result["mockDatabaseToLabelMs"]["p95"] < 2000
+        fixture.select("A")
+        client.target("Aurora")
+        client.query("pin")
+        fixture.select("B")
+        time.sleep(.58)
+        assert client.target("Aurora")["pinned"]
+        client.query("follow")
+        client.target("Atlas-work", "feature/layout")
+        (fixture.a / "notes.md").write_text("background change")
+        git(fixture.a, "add", "notes.md")
+        git(fixture.a, "commit", "-qm", "docs: add release notes")
+        time.sleep(.6)
+        client.target("Atlas-work", "feature/layout")
+        fixture.select("A")
+        client.target("Aurora", "main")
+        summary = client.wait(lambda r: r["summaries"])
+        assert "新增 1 条提交" in summary["summaries"][0], summary
+        result["backgroundAndReturn"] = True
+        old = client.query()
+        before = time.monotonic()
+        for i in range(30):
+            (fixture.a / "burst.txt").write_text(str(i))
+        changed = client.wait(lambda r: r["dirty"] == [4] and not r["loading"])
+        result["burstMs"] = round(1000 * (time.monotonic() - before), 2)
+        result["burstGit"] = changed["commands"] - old["commands"]
+        fixture.select("/settings")
+        client.wait(lambda r: r["phase"] == "inactive" and not r["targets"])
+        fixture.select("C")
+        candidate = client.wait(lambda r: len(r["candidates"]) == 7 and not r["loading"])
+        assert not candidate["confirmed"] and not candidate["targets"], candidate
+        client.query("popover")
+        capture(client, options.capture, "choose")
+        client.query("choose")
+        selected = candidate["candidates"][0]
+        client.target(selected)
+        fixture.select("D")
+        client.wait(lambda r: len(r["candidates"]) == 7)
+        client.query("group")
+        client.wait(lambda r: len(r["confirmed"]) == 7)
+        client.query("popover")
+        capture(client, options.capture, "group")
+        fixture.select("C")
+        client.target(selected)
+        fixture.select("L")
+        large = client.target("Wide")
+        assert large["dirty"] == [5001], large
+        client.query("metrics")
+        launch = client.query("overview")
+        time.sleep(.95)
+        result["largeOverviewMs"] = round(launch["elapsed"], 2)
+        result["largeRSSMiB"] = round(client.usage()[1], 2)
+        result["largeTimer"] = {k: v for k, v in client.query("metrics").items()
+                                 if k in ("samples","maxInterval","p95Interval","over50","over100")}
+        capture(client, options.capture, "large")
+        client.query("close")
+        fixture.select("A")
+        client.target("Aurora", "main")
+        client.query("pin")
+        client.target("Aurora")
+        fixture.select("C")
+    finally:
+        client.finish()
+    client = Client(executable, fixture)
+    try:
+        assert client.target("Aurora")["pinned"]
+        client.query("follow")
+        client.target(selected)
+        result["restartWithPinAndBinding"] = True
+        fixture.select("D")
+        client.wait(lambda r: len(r["confirmed"]) == 7)
+        result["groupRestored"] = True
+    finally:
+        client.finish()
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("--idle", type=float, default=20)
+    parser.add_argument("--switches", type=int, default=20)
+    parser.add_argument("--capture", type=Path)
+    args = parser.parse_args()
+    if args.switches < 2 or args.idle < 1:
+        parser.error("at least two switches and one second of idle sampling required")
+    if args.capture:
+        args.capture.mkdir(parents=True, exist_ok=True)
+    executable = args.bundle.resolve() / "Contents/MacOS/GitScope"
+    if not executable.is_file():
+        parser.error("provide the path of a built GitScope.app")
+    with tempfile.TemporaryDirectory(prefix="GitScope-check-", dir="/private/tmp") as directory:
+        root = Path(directory)
+        fixture = Fixture(root)
+        try:
+            result = exercise(executable, fixture, args)
+            print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
+        finally:
+            fixture.close()
+            log = root / "stderr.log"
+            if log.is_file() and log.stat().st_size:
+                if args.capture:
+                    shutil.copyfile(log, args.capture / "stderr.log")
+                print(log.read_text(errors="replace")[-3000:])
+
+
+if __name__ == "__main__":
+    main()
