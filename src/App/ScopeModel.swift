@@ -251,26 +251,27 @@ final class ScopeModel {
         let previous = library.visit(for: session.key)?.selection
         let options = library.options
         resolving = Task { [weak self, resolver] in
+            let started = ProcessInfo.processInfo.systemUptime
             do {
                 let result = try await resolver.resolve(session, binding: binding, options: options,
                                                         force: force, previousVisit: previous)
                 guard let self, generation == ledger.generation, !Task.isCancelled else { return }
-                apply(result)
+                apply(result, duration: (ProcessInfo.processInfo.systemUptime - started) * 1000)
             } catch is CancellationError {
                 return
             } catch {
                 guard let self, generation == ledger.generation, !Task.isCancelled else { return }
-                apply(.unavailable(error.localizedDescription))
+                apply(.unavailable(error.localizedDescription), duration: (ProcessInfo.processInfo.systemUptime - started) * 1000)
             }
         }
     }
 
-    private func apply(_ result: Resolution) {
+    private func apply(_ result: Resolution, duration: Double) {
         resolving = nil
         switch result {
         case .selected(let trees, let reason):
             guard !trees.isEmpty, trees.allSatisfy(library.allows) else {
-                apply(.unavailable("工作树不在当前允许的路径范围内，请检查扫描设置。"))
+                apply(.unavailable("工作树不在当前允许的路径范围内，请检查扫描设置。"), duration: duration)
                 return
             }
             if focus.targets != trees && !focus.targets.isEmpty {
@@ -281,24 +282,24 @@ final class ScopeModel {
             focus.candidates = []
             focus.phase = .ready
             focus.reason = reason
-            log("目标解析", library.bindingFor(focus.session) == nil ? "唯一匹配" : "恢复绑定", elapsed)
+            log("目标解析", library.bindingFor(focus.session) == nil ? "唯一匹配" : "恢复绑定", duration)
             updateWatch()
             for tree in trees { request(tree, priority: true) }
         case .choose(let choices, let reason):
             let choices = choices.filter(library.allows)
             guard !choices.isEmpty else {
-                apply(.unavailable("候选工作树不在允许范围内，请检查扫描设置。"))
+                apply(.unavailable("候选工作树不在允许范围内，请检查扫描设置。"), duration: duration)
                 return
             }
             validated.formUnion(choices)
             reset(to: Focus(phase: .choice, mode: focus.mode, session: focus.session,
                             candidates: choices, reason: reason, evidence: focus.evidence))
-            log("目标解析", "需要选择", elapsed)
+            log("目标解析", "需要选择", duration)
             loadPreviews(choices)
         case .unavailable(let message):
             reset(to: Focus(phase: .unavailable, mode: focus.mode, session: focus.session,
                             reason: message, evidence: focus.evidence))
-            log("目标解析", "未能确认", elapsed)
+            log("目标解析", "未能确认", duration)
         }
     }
 

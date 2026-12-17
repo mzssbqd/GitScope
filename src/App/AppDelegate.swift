@@ -4,6 +4,20 @@ import ServiceManagement
 import SwiftUI
 
 @MainActor
+private final class MenuHost: NSHostingController<PopoverView> {
+    var noninteractive = false
+
+    override func viewWillAppear() {
+        if noninteractive, let host = view.window {
+            host.ignoresMouseEvents = true
+            host.alphaValue = 0
+            host.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        }
+        super.viewWillAppear()
+    }
+}
+
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var model: ScopeModel!
     private(set) var item: NSStatusItem!
@@ -19,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         overview: { [weak self] tree, page in self?.openOverview(tree, page: page) },
         settings: { [weak self] in self?.openSettings() },
         selectFolder: { [weak self] in self?.selectProject() },
+        addCandidate: { [weak self] in self?.chooseDirectory(forSession: true) },
         dismiss: { [weak self] in self?.popover.performClose(nil) },
         exit: { NSApp.terminate(nil) }
     )
@@ -55,7 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         popover.behavior = .transient
         popover.animates = false
-        let host = NSHostingController(rootView: PopoverView(model: scope, actions: actions))
+        let host = MenuHost(rootView: PopoverView(model: scope, actions: actions))
+        host.noninteractive = verification
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
         trackStatus()
@@ -151,14 +167,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let button = item.button else { return }
         if popover.isShown { popover.performClose(nil); return }
         model.poll(refresh: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        displayPopover(at: button)
+    }
+
+    func displayPopover(at anchor: NSView) {
+        if let view = popover.contentViewController?.view {
+            view.layoutSubtreeIfNeeded()
+            popover.contentSize = view.fittingSize
+        }
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if !verification { popover.contentViewController?.view.window?.makeKey() }
     }
 
     @objc private func showAll() { openOverview(nil, page: .changes) }
 
-    @objc private func selectProject() {
-        let choosing = model.inPicker || model.focus.phase == .choice
+    @objc private func selectProject() { chooseDirectory(forSession: false) }
+
+    private func chooseDirectory(forSession choosing: Bool) {
         let key = model.focus.session?.key
         popover.performClose(nil)
         if !choosing { openOverview(nil, page: .changes) }
@@ -168,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if choosing {
                 if model.focus.session?.key == key { model.openPicker(manual: path) }
                 if !popover.isShown, let button = item.button {
-                    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+                    displayPopover(at: button)
                 }
             } else { model.addProject(path) }
         }

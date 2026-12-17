@@ -178,6 +178,7 @@ struct DiffPane: View {
                 ContentUnavailableView {
                     Label("差异预览", systemImage: "doc.text.magnifyingglass")
                 } description: { Text(message) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .patch(let patch):
                 if patch.pages.indices.contains(currentPage) {
                     DiffTextView(text: patch.pages[currentPage])

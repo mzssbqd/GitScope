@@ -101,6 +101,14 @@ class Fixture:
         self.thread_db.commit()
         self.select("A")
 
+    def simulate_attachment(self, thread, target):
+        self.thread_db.execute("DELETE FROM thread_attachments WHERE thread_id = ?", (self.ids[thread],))
+        if target:
+            payload = json.dumps({"root": str(target), "workspaceRoot": str(self.a)})
+            self.thread_db.execute("INSERT INTO thread_attachments VALUES (?, 'worktree', ?)",
+                                   (self.ids[thread], payload))
+        self.thread_db.commit()
+
     def select(self, key):
         value = "/local/" + self.ids[key] if key in self.ids else key
         if key == "B":
@@ -140,19 +148,21 @@ class Client:
         self.process.stdin.flush()
         return self.response()
 
-    def wait(self, predicate, timeout=10):
+    def wait(self, predicate, timeout=10, audit=None):
         end = time.monotonic() + timeout
         while True:
             info = self.query()
+            if audit:
+                audit(info)
             if predicate(info):
                 return info
             if time.monotonic() > end:
                 raise AssertionError("timeout, last response " + str(info))
             time.sleep(.012)
 
-    def target(self, name, branch=None):
+    def target(self, name, branch=None, audit=None):
         info = self.wait(lambda r: r["targets"] == [name] and r["confirmed"] == [name] and
-                          name in r["visibleLabel"] and not r["loading"])
+                          name in r["visibleLabel"] and not r["loading"], audit=audit)
         if branch:
             assert info["branches"] == [branch], info
         assert info["watching"] and not info["errors"], info
@@ -193,6 +203,60 @@ def measure_idle(client, seconds):
                 timer={k: end[k] for k in ["samples", "maxInterval", "p95Interval", "over50", "over100"]})
 
 
+def fault_checks(client, fixture):
+    """Only update the synthetic fixture. The app has no write connection."""
+    def unavailable(info):
+        return info["phase"] == "unavailable" and not info["confirmed"] and not info["targets"]
+
+    fixture.select("A")
+    client.target("Aurora", "main")
+    # Remove a route's ownership evidence, then restore it, without restarting the client.
+    other = "electron-owner-atoms:" + "b" * 64
+    with fixture.route_db:
+        fixture.route_db.execute("INSERT INTO settings VALUES (?,?,?)", (other, "desktop-last-route-v1",
+                                                                         json.dumps("/local/" + fixture.ids["B"])))
+    client.wait(unavailable)
+    with fixture.route_db:
+        fixture.route_db.execute("DELETE FROM settings WHERE scope = ?", (other,))
+    client.target("Aurora", "main")
+
+    fixture.route_db.execute("BEGIN EXCLUSIVE")
+    try:
+        client.wait(unavailable)
+    finally:
+        fixture.route_db.rollback()
+    client.target("Aurora", "main")
+    fixture.simulate_attachment("A", fixture.root / "removed")
+    client.wait(lambda r: r["phase"] == "choice" and r["candidates"] == ["Aurora"]
+                and not r["confirmed"] and not r["targets"])
+    fixture.simulate_attachment("A", None)
+    client.target("Aurora", "main")
+    fixture.simulate_attachment("A", fixture.b)
+    client.wait(lambda r: r["phase"] == "choice" and set(r["candidates"]) == {"Aurora", "Atlas-work"}
+                and not r["confirmed"])
+    fixture.simulate_attachment("A", None)
+    client.target("Aurora", "main")
+    fixture.select("/remote/test")
+    client.wait(lambda r: r["phase"] == "inactive" and not r["targets"])
+    fixture.select("A")
+    client.target("Aurora", "main")
+    # Force multiple observations during A/B/A bursts. Very short routes may be coalesced.
+    observed = 0
+    for i in range(36):
+        key = "B" if i % 2 == 0 else "A"
+        fixture.select(key)
+        sample = client.query("refresh")
+        time.sleep(.018 + (i % 5) * .017)
+        for sample in (sample, client.query()):
+            if sample["confirmed"]:
+                expected = {"Aurora": fixture.ids["A"], "Atlas-work": fixture.ids["B"]}
+                assert len(sample["confirmed"]) == 1 and sample["session"] == expected[sample["confirmed"][0]], sample
+                observed += 1
+    client.target("Aurora", "main")
+    return {"recovered": ["ambiguous-owner", "locked-store", "stale-attachment", "conflicting-attachment",
+                          "remote-page"], "burstWrites": 36, "stableBurstSamples": observed}
+
+
 def capture(client, destination, name):
     if not destination:
         return
@@ -216,6 +280,18 @@ def exercise(executable, fixture, options):
         assert result["idle"]["git"] == 0, result
         print(json.dumps(result, ensure_ascii=False), flush=True)
         result["firstViewMs"] = {}
+        shown = client.query("show-popover")
+        assert shown["shown"] and shown["transparent"] and shown["height"] > 250, shown
+        result["firstViewMs"]["presentPopover"] = round(shown["elapsed"], 2)
+        fixture.select("/settings")
+        inactive = client.wait(lambda r: r["phase"] == "inactive" and r.get("panelHeight", 9999) < shown["height"])
+        fixture.select("C")
+        choice = client.wait(lambda r: r["phase"] == "choice" and r.get("panelHeight", 0) > shown["height"])
+        fixture.select("A")
+        client.target("Aurora", "main")
+        restored = client.wait(lambda r: r.get("panelHeight", 0) == r.get("panelFitting", -1))
+        result["popupHeights"] = [shown["height"], inactive["panelHeight"], choice["panelHeight"], restored["panelHeight"]]
+        assert client.query("hide-popover")["closed"]
         for command in ["popover", "overview", "history", "related", "settings"]:
             state = client.query(command)
             result["firstViewMs"][command] = round(state["elapsed"], 2)
@@ -225,6 +301,17 @@ def exercise(executable, fixture, options):
                 assert state[command], state
             time.sleep(.30)
             capture(client, options.capture, command)
+            if command == "overview":
+                client.wait(lambda r: r.get("rows") == 3 and r.get("patch"))
+                next_row = client.query("next")
+                assert next_row["selected"] and next_row["row"] == 1, next_row
+                time.sleep(.15)
+                client.wait(lambda r: r.get("patch"))
+                capture(client, options.capture, "partial")
+                assert client.query("next")["selected"]
+                client.wait(lambda r: r.get("patch") is False)
+                capture(client, options.capture, "untracked")
+                assert client.query("next")["selected"]
         if options.capture:
             for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
                 client.query(command)
@@ -239,7 +326,10 @@ def exercise(executable, fixture, options):
         ui = []
         for _ in range(8):
             for command in ("popover", "next", "next", "next", "history", "overview", "settings"):
-                ui.append(client.query(command)["elapsed"])
+                reply = client.query(command)
+                if command == "next":
+                    assert reply["selected"], reply
+                ui.append(reply["elapsed"])
                 time.sleep(.055)
         result["interactionMs"] = percentile(ui)
         result["interactionTimer"] = {k: v for k, v in client.query("metrics").items()
@@ -249,6 +339,12 @@ def exercise(executable, fixture, options):
         assert start_hash == digest(fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large)
         result["readOnly"] = True
         latencies = []
+        checked_samples = [0]
+        def verify_mapping(info):
+            for key, tree, ref in [("A", "Aurora", "main"), ("B", "Atlas-work", "feature/layout")]:
+                if info["session"] == fixture.ids[key] and info["confirmed"]:
+                    assert info["confirmed"] == [tree] and info["branches"] == [ref], info
+                    checked_samples[0] += 1
         for i in range(options.switches):
             key = "B" if i % 2 == 0 else "A"
             name, branch = (("Atlas-work", "feature/layout") if key == "B" else ("Aurora", "main"))
@@ -256,11 +352,13 @@ def exercise(executable, fixture, options):
             time.sleep((i * 73 % 382) / 1000)
             fixture.select(key)
             before = time.monotonic()
-            client.target(name, branch)
+            client.target(name, branch, audit=verify_mapping)
             latencies.append((time.monotonic() - before) * 1000)
         result["mockDatabaseToLabelMs"] = percentile(latencies)
         result["latenciesMs"] = [round(n, 2) for n in latencies]
+        result["mappingChecks"] = checked_samples[0]
         assert result["mockDatabaseToLabelMs"]["p95"] < 2000
+        result["faultChecks"] = fault_checks(client, fixture)
         fixture.select("A")
         client.target("Aurora")
         client.query("pin")
@@ -311,6 +409,7 @@ def exercise(executable, fixture, options):
         launch = client.query("overview")
         time.sleep(.95)
         result["largeOverviewMs"] = round(launch["elapsed"], 2)
+        client.wait(lambda r: r.get("rows") == 5001 and r.get("patch"))
         result["largeRSSMiB"] = round(client.usage()[1], 2)
         result["largeTimer"] = {k: v for k, v in client.query("metrics").items()
                                  if k in ("samples","maxInterval","p95Interval","over50","over100")}

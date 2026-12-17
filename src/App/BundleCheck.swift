@@ -11,6 +11,7 @@ final class BundleCheck {
     private var last = ProcessInfo.processInfo.systemUptime
     private var beats: [Double] = []
     private var pulse: Timer?
+    private var anchorPanel: NSPanel?
 
     init(arguments: [String]) throws {
         guard arguments.count == 3 else { throw CocoaError(.fileReadInvalidFileName) }
@@ -69,12 +70,38 @@ final class BundleCheck {
                 case "light": NSApp.appearance = NSAppearance(named: .aqua)
                 case "small": app.overviewWindow?.setContentSize(NSSize(width: 780, height: 545))
                 case "wide": app.overviewWindow?.setContentSize(NSSize(width: 1100, height: 700))
+                case "show-popover":
+                    guard NSApp.activationPolicy() == .prohibited else { throw CocoaError(.userCancelled) }
+                    // A transparent, nonactivating anchor below the desktop permits an AppKit
+                    // presentation test without showing the user's menu, windows or keyboard focus.
+                    let panel = NSPanel(contentRect: NSRect(x: 30, y: 30, width: 22, height: 22),
+                                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+                    panel.ignoresMouseEvents = true
+                    panel.alphaValue = 0
+                    panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+                    panel.isReleasedWhenClosed = false
+                    panel.orderBack(nil)
+                    anchorPanel = panel
+                    guard let view = panel.contentView else { throw CocoaError(.coderInvalidValue) }
+                    app.displayPopover(at: view)
+                    output["shown"] = app.popover.isShown
+                    output["transparent"] = app.popover.contentViewController?.view.window?.alphaValue == 0
+                    output["height"] = app.popover.contentSize.height
+                case "hide-popover":
+                    app.popover.performClose(nil)
+                    anchorPanel?.orderOut(nil)
+                    anchorPanel = nil
+                    output["closed"] = !app.popover.isShown
                 case "next":
-                    if let tree = model.browsing, let snapshot = model.snapshots[tree], !snapshot.files.isEmpty {
-                        let files = snapshot.files
-                        let index = files.firstIndex { $0.id == app.browser.selectedFile } ?? 0
-                        app.browser.selectedFile = files[(index + 1) % files.count].id
-                    }
+                    guard let tree = model.browsing, let files = model.snapshots[tree]?.files, !files.isEmpty,
+                          let table: NSTableView = child(of: app.overviewWindow?.contentView,
+                                                        matching: { $0.delegate is ChangeTable.Coordinator }),
+                          table.numberOfRows == files.count else { throw CocoaError(.coderInvalidValue) }
+                    let next = (table.selectedRow + 1) % files.count
+                    table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
+                    table.scrollRowToVisible(next)
+                    output["selected"] = app.browser.selectedFile == files[next].id
+                    output["row"] = next
                 case "close":
                     app.settingsWindow?.close()
                     app.overviewWindow?.close()
@@ -91,7 +118,9 @@ final class BundleCheck {
                         host.view.setFrameSize(host.view.fittingSize)
                         try render(host.view, name: "popover")
                     }
-                    if let overview = app.overviewWindow?.contentView { try render(overview, name: "overview") }
+                    if model.overviewVisible, let overview = app.overviewWindow?.contentView {
+                        try render(overview, name: "overview")
+                    }
                     if let settings = app.settingsWindow?.contentView { try render(settings, name: "settings") }
                 case "metrics":
                     let sorted = beats.sorted()
@@ -114,6 +143,7 @@ final class BundleCheck {
                 output["phase"] = String(describing: model.focus.phase)
                 output["pinned"] = model.library.pinned != nil
                 output["targets"] = model.focus.targets.map(\.name)
+                output["session"] = model.focus.session?.key.id ?? ""
                 output["candidates"] = model.focus.candidates.map(\.name)
                 output["confirmed"] = model.focus.targets.compactMap { model.focusedSnapshot($0)?.tree.name }
                 output["branches"] = model.focus.targets.compactMap { model.focusedSnapshot($0)?.branch }
@@ -121,10 +151,21 @@ final class BundleCheck {
                 output["summaries"] = model.focus.targets.compactMap { model.summaries[$0]?.text }
                 output["loading"] = model.loading.count
                 output["visibleLabel"] = app.item.button?.title ?? ""
+                if app.popover.isShown {
+                    output["panelHeight"] = app.popover.contentSize.height
+                    output["panelFitting"] = app.popover.contentViewController?.view.fittingSize.height ?? 0
+                }
                 output["errors"] = model.errors.count
                 output["events"] = model.diagnostics.events.count
                 output["watching"] = model.watcherWarning == nil
-                output["overview"] = app.overviewWindow?.contentView != nil
+                output["overview"] = model.overviewVisible && app.overviewWindow?.contentView != nil
+                if model.overviewVisible && line == "inspect" {
+                    let editor: NSTextView? = child(of: app.overviewWindow?.contentView, matching: { !$0.isEditable })
+                    output["patch"] = editor?.string.contains("diff --git") == true
+                    output["rows"] = child(of: app.overviewWindow?.contentView, matching: {
+                        (table: NSTableView) in table.delegate is ChangeTable.Coordinator
+                    })?.numberOfRows ?? 0
+                }
                 output["settings"] = app.settingsWindow?.contentView != nil
                 output["commands"] = GitClient.commandCount
                 output["activated"] = NSApp.isActive
@@ -135,6 +176,15 @@ final class BundleCheck {
         model.stop()
         emit(["quit": true])
         NSApp.terminate(nil)
+    }
+
+    private func child<V: NSView>(of view: NSView?, matching: (V) -> Bool) -> V? {
+        guard let view else { return nil }
+        if let match = view as? V, matching(match) { return match }
+        for nested in view.subviews {
+            if let found = child(of: nested, matching: matching) { return found }
+        }
+        return nil
     }
 
     private func render(_ view: NSView, name: String) throws {

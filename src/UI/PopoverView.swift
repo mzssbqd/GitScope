@@ -11,6 +11,7 @@ struct WindowActions {
     var overview: (Worktree?, DetailPage) -> Void
     var settings: () -> Void
     var selectFolder: () -> Void
+    var addCandidate: () -> Void
     var dismiss: () -> Void
     var exit: () -> Void
 }
@@ -224,7 +225,7 @@ struct PopoverView: View {
             Button { actions.overview(nil, .changes) } label: {
                 Label("全部仓库", systemImage: "rectangle.split.3x1")
                     .font(.callout.weight(.medium))
-            }.buttonStyle(.plain).keyboardShortcut(.return, modifiers: [])
+            }.buttonStyle(.plain).keyboardShortcut("1").help("全部仓库 ⌘1")
             Spacer()
             IconButton("刷新 ⌘R", "arrow.clockwise") { model.poll(refresh: true) }
                 .keyboardShortcut("r")
@@ -332,7 +333,7 @@ struct CandidateSelector: View {
                 }.frame(height: min(288, CGFloat(choices.count) * 56))
             }
             HStack {
-                Button("添加目录…", action: actions.selectFolder)
+                Button("添加目录…", action: actions.addCandidate)
                 Button("包含嵌套仓库") { model.openPicker(nested: true) }
                 Spacer()
                 Button("重新扫描") { model.openPicker() }.buttonStyle(.link)
@@ -343,7 +344,7 @@ struct CandidateSelector: View {
                 Spacer()
                 Button(chosen.isEmpty ? "确认选择" : "确认选择（\(chosen.count)）") {
                     model.bind(choices.filter(chosen.contains), key: session.key)
-                }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent)
+                }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }
         .onChange(of: choices, initial: true) { _, list in
