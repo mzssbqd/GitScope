@@ -41,7 +41,11 @@ struct Library: Codable, Equatable, Sendable {
     }
 
     func allows(_ tree: Worktree) -> Bool {
-        allowedRoots.isEmpty || allowedRoots.contains {
+        if !excludedNames.isEmpty {
+            let parts = Set(tree.root.split(separator: "/").map { $0.lowercased() })
+            if excludedNames.contains(where: { parts.contains($0.lowercased()) }) { return false }
+        }
+        return allowedRoots.isEmpty || allowedRoots.contains {
             tree.root == $0 || tree.root.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/")
         }
     }
@@ -63,10 +67,13 @@ struct Library: Codable, Equatable, Sendable {
     }
 
     mutating func record(_ snapshot: GitSnapshot, session: LocalSession, selection: [Worktree]) {
-        let choice = SessionBinding(session: session, trees: selection)
-        var visit = visit(for: session.key) ?? Visit(selection: choice, heads: [])
-        if visit.selection != choice {
-            visit = Visit(selection: choice, heads: [])
+        let previous = visit(for: session.key)
+        var visit: Visit
+        if let previous, previous.selection.cwd == session.cwd,
+           previous.selection.attachments == session.attachments, previous.selection.trees == selection {
+            visit = previous
+        } else {
+            visit = Visit(selection: SessionBinding(session: session, trees: selection), heads: [])
         }
         let new = HeadReference(snapshot)
         if visit.heads.contains(new), visits.first == visit { return }

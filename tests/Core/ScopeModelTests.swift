@@ -1,0 +1,229 @@
+import XCTest
+
+private actor StubDesktop: DesktopReadingSource {
+    var reading: DesktopReading
+    init(_ initial: DesktopReading) { reading = initial }
+    func sample(force: Bool, verifyTitle: Bool) async -> DesktopReading { reading }
+    func set(_ new: DesktopReading) { reading = new }
+}
+
+private struct ProbeFolders: WorkspaceProbing {
+    var folders: [Worktree]
+    func probe(_ directory: String) async throws -> Worktree? { folders.first(where: { $0.root == directory }) }
+    func worktrees(_ tree: Worktree) async throws -> [TreeListing] { [] }
+}
+
+@MainActor
+final class ScopeModelTests: XCTestCase {
+    private func input(_ signal: DesktopSignal, front: Bool = true, running: Bool = true) -> DesktopReading {
+        DesktopReading(window: WindowEvidence(running: running, frontmost: front),
+                       observation: SessionObservation(signal: signal, verified: false, reason: "模拟信号"), duration: 0)
+    }
+
+    private func fixture() throws -> (ScopeModel, StubDesktop, LocalSession, LocalSession, Worktree, Worktree) {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: tmp) }
+        func make(_ part: String) throws -> Worktree {
+            let folder = tmp.appendingPathComponent(part)
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            let path = folder.resolvingSymlinksInPath().path
+            return Worktree(root: path, gitDir: path + "/.git", commonDir: path + "/.git")
+        }
+        let a = try make("A"), b = try make("B")
+        let s1 = LocalSession(key: SessionKey(profile: "unit", id: "1"), cwd: a.root, name: "同名", attachments: [])
+        let s2 = LocalSession(key: SessionKey(profile: "unit", id: "2"), cwd: b.root, name: "同名", attachments: [])
+        let reader = StubDesktop(input(.local(s1)))
+        let probe = ProbeFolders(folders: [a, b])
+        let coordinator = RefreshCoordinator { tree in
+            // A deliberately refuses early cancellation, as a delayed child process might.
+            if tree == a {
+                await withCheckedContinuation { c in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.085) { c.resume() }
+                }
+            }
+            return GitSnapshot(tree: tree, branch: tree.name, head: "sample", upstream: .none,
+                               files: [], stash: 0, commits: [])
+        }
+        let model = ScopeModel(store: LocalStore(directory: tmp.appendingPathComponent("settings")),
+                               reader: reader, preferences: Preferences(nil),
+                               resolver: WorkspaceResolver(probe: probe), coordinator: coordinator, watchEnabled: false)
+        return (model, reader, s1, s2, a, b)
+    }
+
+    private func ready(_ condition: () -> Bool, line: UInt = #line) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("状态未在 2 秒内就绪", line: line)
+    }
+
+    func testSlowTargetCannotReplaceForegroundAndBrowsingIsIndependent() async throws {
+        let (model, _, a, b, slow, fast) = try fixture()
+        defer { model.stop() }
+        model.accept(input(.local(a)))
+        try await ready { model.loading.contains(slow) }
+        model.accept(input(.local(b)))
+        XCTAssertNil(model.focusedSnapshot(slow))
+        try await ready { model.focusedSnapshot(fast) != nil }
+        model.browse(slow)
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(model.focus.targets, [fast])
+        XCTAssertNil(model.focusedSnapshot(slow))
+        XCTAssertEqual(model.browsing, slow)
+        model.accept(input(.local(a), front: false))
+        XCTAssertEqual(model.focus.targets, [fast])
+        XCTAssertEqual(model.focus.mode, .last)
+        model.accept(input(.local(a)))
+        XCTAssertNil(model.focusedSnapshot(fast))
+        try await ready { model.focusedSnapshot(slow) != nil }
+        XCTAssertEqual(model.focus.mode, .recent)
+        XCTAssertTrue(model.diagnostics.events.contains { $0.category == "首次状态" })
+    }
+
+    func testPinRetainsTreeAndUnpinReadsLatest() async throws {
+        let (model, reader, a, b, first, second) = try fixture()
+        defer { model.stop() }
+        model.start()
+        try await ready { model.focusedSnapshot(first) != nil }
+        model.pin(first)
+        try await ready { model.focusedSnapshot(first) != nil }
+        await reader.set(input(.local(b)))
+        model.accept(input(.local(b)))
+        XCTAssertEqual(model.focus.mode, .fixed)
+        XCTAssertEqual(model.focus.targets, [first])
+        model.unpin()
+        try await ready { model.focusedSnapshot(second) != nil }
+        XCTAssertEqual(model.focus.session, b)
+        model.accept(input(.uncertain("多个窗口")))
+        XCTAssertEqual(model.focus.phase, .unavailable)
+        model.accept(input(.local(a), front: false))
+        XCTAssertNil(model.focus.session)
+        XCTAssertTrue(model.focus.targets.isEmpty)
+        model.accept(input(.inactive("已退出"), front: false, running: false))
+        XCTAssertEqual(model.focus.phase, .inactive)
+        model.accept(input(.local(a)))
+        try await ready { model.focusedSnapshot(first) != nil }
+    }
+
+    func testExplicitCandidateGroupsAndRestart() async throws {
+        let (model, _, a, b, first, second) = try fixture()
+        defer { model.stop() }
+        let root = URL(fileURLWithPath: a.cwd).deletingLastPathComponent().path
+        let parent = LocalSession(key: a.key, cwd: root, name: a.name, attachments: [])
+        let other = LocalSession(key: b.key, cwd: root, name: b.name, attachments: [])
+        model.accept(input(.local(parent)))
+        try await ready { model.focus.phase == .choice }
+        XCTAssertEqual(model.focus.candidates.count, 2)
+        XCTAssertTrue(model.focus.targets.isEmpty)
+        model.bind([first,second], key: parent.key)
+        try await ready { model.confirmed.count == 2 }
+        model.accept(input(.local(other)))
+        try await ready { model.focus.phase == .choice }
+        model.bind([second], key: other.key)
+        try await ready { model.focusedSnapshot(second) != nil }
+        XCTAssertTrue(model.library.shared(second, by: other.key))
+        model.store.flush()
+        let reopened = try model.store.load()
+        XCTAssertEqual(reopened.binding(for: a.key)?.trees, [first,second])
+        XCTAssertEqual(reopened.binding(for: b.key)?.trees, [second])
+        model.accept(input(.local(parent)))
+        try await ready { model.confirmed.count == 2 }
+        model.clearBinding(a.key)
+        try await ready { model.focus.phase == .choice }
+        XCTAssertEqual(model.library.bindings.map(\.key), [other.key])
+    }
+
+    func testSummaryGuardsIdentityAndAncestry() async throws {
+        let (model, _, a, _, tree, _) = try fixture()
+        defer { model.stop() }
+        func value(_ branch: String, _ head: String) -> GitSnapshot {
+            GitSnapshot(tree: tree, branch: branch, head: head, upstream: .none, files: [], stash: 0, commits: [])
+        }
+        let base = Visit(selection: SessionBinding(session: a, trees: [tree]), heads: [HeadReference(value("main", "a"))])
+        let results = [
+            await VisitSummary.compare(nil, with: value("main", "a")) { _,_,_ in nil },
+            await VisitSummary.compare(base, with: value("main", "a")) { _,_,_ in nil },
+            await VisitSummary.compare(base, with: value("other", "b")) { _,_,_ in nil },
+            await VisitSummary.compare(base, with: value("main", "b")) { _,_,_ in nil },
+            await VisitSummary.compare(base, with: value("main", "b")) { _,_,_ in 2 }
+        ]
+        XCTAssertEqual(results, [.first,.unchanged,.branchChanged,.rewritten,.added(2)])
+    }
+
+    func testDamagedConfigurationBlocksAutomaticLookupAndAllowsManualPin() async throws {
+        let (model, reader, first, _, tree, _) = try fixture()
+        model.stop()
+        let saved = model.store.file
+        try FileManager.default.createDirectory(at: saved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = Data(#"{"version":77,"allowedRoots":["/different"]}"#.utf8)
+        try original.write(to: saved)
+        let active = ScopeModel(store: model.store, reader: reader, preferences: Preferences(nil),
+                                resolver: model.resolver, coordinator: model.coordinator, watchEnabled: false)
+        XCTAssertFalse(active.configurationReadable)
+        active.accept(input(.local(first)))
+        XCTAssertEqual(active.focus.phase, .unavailable)
+        XCTAssertFalse(active.storeWarning?.isEmpty ?? true)
+        XCTAssertNil(active.resolving)
+        XCTAssertTrue(active.focus.targets.isEmpty)
+        active.pin(tree)
+        try await ready { active.focusedSnapshot(tree) != nil }
+        active.stop()
+        XCTAssertEqual(try Data(contentsOf: saved), original)
+    }
+
+    func testInvalidatedPinAndExcludedProjectDoNotShowNumbers() async throws {
+        let (model, _, first, _, tree, _) = try fixture()
+        defer { model.stop() }
+        model.accept(input(.local(first)))
+        try await ready { model.focusedSnapshot(tree) != nil }
+        model.pin(tree)
+        try await ready { model.focusedSnapshot(tree) != nil }
+        model.updateScope(roots: [], exclusions: ["a"])
+        XCTAssertNil(model.focusedSnapshot(tree))
+        XCTAssertEqual(model.focus.phase, .unavailable)
+        XCTAssertFalse(model.knownTrees.contains(tree))
+        XCTAssertEqual(MenuLabel.compose(model).title, "待确认")
+        model.updateScope(roots: [], exclusions: [])
+        try await ready { model.focusedSnapshot(tree) != nil }
+        var replacement = tree
+        replacement.repositoryIdentity = "different"
+        model.pin(replacement)
+        try await ready { model.focus.phase == .unavailable }
+        XCTAssertNil(model.focusedSnapshot(tree))
+        XCTAssertEqual(model.library.pinned, replacement)
+    }
+
+    func testMenuHidesOldCountsAndKeepsConflictsInNarrowModes() async throws {
+        let (model, _, _, _, tree, other) = try fixture()
+        defer { model.stop() }
+        let title = "extremely-long-module-for-testing-dynamic-menu-width"
+        let long = Worktree(root: tree.root + "/" + title, gitDir: tree.gitDir, commonDir: tree.commonDir)
+        let sample = GitSnapshot(tree: long, branch: "feature/important-long-description", head: "123",
+                                 upstream: .tracking(name: "origin/main", ahead: 2, behind: 3),
+                                 files: [FileChange(rawPath: Data([97]), index: "U", working: "U")],
+                                 stash: 0, commits: [])
+        model.snapshots[long] = sample
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [long], reason: "确认")
+        XCTAssertFalse(MenuLabel.compose(model).title.contains("•1"))
+        model.confirmed = [long]
+        model.preferences.density = .full
+        let compact = MenuLabel.compose(model, width: 75)
+        XCTAssertTrue(compact.title.contains("!1"))
+        XCTAssertFalse(compact.title.contains("feature/"))
+        XCTAssertEqual(compact.symbol, "exclamationmark.triangle.fill")
+        XCTAssertTrue(compact.help.contains(long.root))
+        model.preferences.density = .icon
+        let icon = MenuLabel.compose(model)
+        XCTAssertTrue(icon.title.isEmpty)
+        XCTAssertEqual(icon.symbol, "exclamationmark.triangle.fill")
+        model.preferences.density = .compact
+        model.focus = Focus(phase: .choice, candidates: [long, other], reason: "候选")
+        let choices = MenuLabel.compose(model)
+        XCTAssertEqual(choices.title, "2 个候选仓库")
+        XCTAssertFalse(choices.title.contains("!"))
+        model.focus = Focus(phase: .identifying)
+        XCTAssertEqual(MenuLabel.compose(model).title, "识别中")
+    }
+}
