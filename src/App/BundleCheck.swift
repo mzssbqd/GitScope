@@ -8,6 +8,7 @@ import Foundation
 final class BundleCheck {
     let model: ScopeModel
     private let directory: URL
+    private let testDefaults: UserDefaults
     private var last = ProcessInfo.processInfo.systemUptime
     private var beats: [Double] = []
     private var pulse: Timer?
@@ -21,10 +22,15 @@ final class BundleCheck {
               try Data(contentsOf: url.appendingPathComponent("fixture")) == Data("isolated-gitscope".utf8)
         else { throw CocoaError(.fileReadNoPermission) }
         directory = url
+        let token = try String(contentsOf: url.appendingPathComponent("suite-id"), encoding: .utf8)
+        guard let identifier = UUID(uuidString: token),
+              let suite = UserDefaults(suiteName: "local.gitscope.verify." + identifier.uuidString)
+        else { throw CocoaError(.fileReadInvalidFileName) }
+        testDefaults = suite
         let source = DesktopReader(home: url.appendingPathComponent("metadata"),
                                    windowOverride: WindowEvidence(running: true, frontmost: true, count: 1))
         model = ScopeModel(store: LocalStore(directory: url.appendingPathComponent("support")),
-                           reader: source, preferences: Preferences(nil))
+                           reader: source, preferences: Preferences(suite))
     }
 
     func run(_ app: AppDelegate) async {
@@ -63,6 +69,10 @@ final class BundleCheck {
                 case "history": app.openOverview(model.focus.targets.first, page: .history)
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
                 case "settings": model.settingsPage = 0; app.openSettings()
+                case "full-density": model.preferences.density = .full
+                case "clear-density":
+                    testDefaults.removeObject(forKey: "density")
+                    output["cleared"] = testDefaults.object(forKey: "density") == nil
                 case "scan-settings": model.settingsPage = 1; app.openSettings()
                 case "binding-settings": model.settingsPage = 2; app.openSettings()
                 case "diagnostics": model.settingsPage = 3; app.openSettings()
@@ -92,12 +102,13 @@ final class BundleCheck {
                     anchorPanel?.orderOut(nil)
                     anchorPanel = nil
                     output["closed"] = !app.popover.isShown
-                case "next":
+                case "next", "jump", "first-row":
                     guard let tree = model.browsing, let files = model.snapshots[tree]?.files, !files.isEmpty,
                           let table: NSTableView = child(of: app.overviewWindow?.contentView,
                                                         matching: { $0.delegate is ChangeTable.Coordinator }),
                           table.numberOfRows == files.count else { throw CocoaError(.coderInvalidValue) }
-                    let next = (table.selectedRow + 1) % files.count
+                    let stride = line == "jump" ? 997 : 1
+                    let next = line == "first-row" ? 0 : (table.selectedRow + stride) % files.count
                     table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
                     table.scrollRowToVisible(next)
                     output["selected"] = app.browser.selectedFile == files[next].id
@@ -141,6 +152,7 @@ final class BundleCheck {
                 }
                 output["elapsed"] = (ProcessInfo.processInfo.systemUptime - start) * 1000
                 output["phase"] = String(describing: model.focus.phase)
+                output["density"] = model.preferences.density.rawValue
                 output["pinned"] = model.library.pinned != nil
                 output["targets"] = model.focus.targets.map(\.name)
                 output["session"] = model.focus.session?.key.id ?? ""

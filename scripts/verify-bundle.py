@@ -61,6 +61,7 @@ class Fixture:
     def __init__(self, root):
         self.root = root
         (root / "fixture").write_text("isolated-gitscope")
+        (root / "suite-id").write_text(str(uuid.uuid4()))
         self.a = repository(root / "Aurora")
         self.main = repository(root / "Atlas", "trunk")
         self.b = root / "Atlas-work"
@@ -274,7 +275,7 @@ def exercise(executable, fixture, options):
     try:
         first = client.target("Aurora", "main")
         result.update(revision=client.ready["revision"], startMs=round((time.monotonic() - client.start_time) * 1000, 2))
-        assert first["dirty"] == [3], first
+        assert first["dirty"] == [3] and first["density"] == "紧凑", first
         assert client.query("check")["health"]
         result["idle"] = measure_idle(client, options.idle)
         assert result["idle"]["git"] == 0, result
@@ -414,17 +415,44 @@ def exercise(executable, fixture, options):
         result["largeTimer"] = {k: v for k, v in client.query("metrics").items()
                                  if k in ("samples","maxInterval","p95Interval","over50","over100")}
         capture(client, options.capture, "large")
+        # Jump far enough to force table-cell reuse, then verify the large patch reloads.
+        # Timers exclude PNG rendering and the earlier cold window presentation.
+        client.query("metrics")
+        rows, timings = set(), []
+        rss0 = client.usage()[1]
+        for i in range(100):
+            entry = client.query("jump")
+            assert entry["selected"] and entry["row"] == ((i + 1) * 997) % 5001, entry
+            rows.add(entry["row"])
+            timings.append(entry["elapsed"])
+            if i == 0:
+                client.wait(lambda r: r.get("patch") is False)
+            time.sleep(.025)
+        assert len(rows) == 100
+        result["largeSelectionMs"] = percentile(timings)
+        result["largeSelectionTimer"] = {k: v for k, v in client.query("metrics").items()
+                                         if k in ("samples","maxInterval","p95Interval","over50","over100")}
+        result["largeSelectionRSSMiB"] = [round(rss0, 2), round(client.usage()[1], 2)]
+        before = time.monotonic()
+        assert client.query("first-row")["selected"]
+        client.wait(lambda r: r.get("rows") == 5001 and r.get("patch"))
+        result["largePatchReloadMs"] = round(1000 * (time.monotonic() - before), 2)
         client.query("close")
         fixture.select("A")
         client.target("Aurora", "main")
         client.query("pin")
         client.target("Aurora")
         fixture.select("C")
+        assert client.query("full-density")["density"] == "完整"
+        client.wait(lambda r: "main" in r["visibleLabel"])
     finally:
         client.finish()
     client = Client(executable, fixture)
     try:
-        assert client.target("Aurora")["pinned"]
+        restored = client.target("Aurora")
+        assert restored["pinned"] and restored["density"] == "完整" and "main" in restored["visibleLabel"], restored
+        assert client.query("clear-density")["cleared"]
+        result["densityRestored"] = True
         client.query("follow")
         client.target(selected)
         result["restartWithPinAndBinding"] = True
