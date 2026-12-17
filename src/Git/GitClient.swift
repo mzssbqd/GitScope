@@ -1,6 +1,18 @@
 import Darwin
 import Foundation
 
+enum GitOwnershipError: LocalizedError, Equatable {
+    case invalidMarker, invalidRegistration, externalDirectory
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidMarker: "当前目录的 .git 标记与 Git 实际目录不匹配，已暂停读取。"
+        case .invalidRegistration: "独立工作树登记未指回当前目录，已暂停读取。"
+        case .externalDirectory: "外置 Git 目录缺少指回当前工作树的关联证据，已暂停读取。"
+        }
+    }
+}
+
 /// Read-only entry points. Every operation uses the caller's explicit working directory.
 struct GitClient: Sendable {
     static var commandCount: UInt64 { GitProcess.commandCount }
@@ -45,10 +57,16 @@ struct GitClient: Sendable {
             root = try await gitPath("--show-toplevel", at: path)
         }
         guard contains(root, path) else { throw GitReadError.identityChanged }
-        return try identifiedTree(root: root, gitDir: gitDir, common: commonDir)
+        let tree = try identifiedTree(root: root, gitDir: gitDir, common: commonDir)
+        try checkMarker(tree)
+        if !tree.isLinked && tree.gitDir != tree.root + "/.git" {
+            try await verifySeparateDirectory(tree)
+        }
+        return tree
     }
 
     func worktrees(_ tree: Worktree) async throws -> [TreeListing] {
+        try await verify(tree)
         let result = try await GitProcess.run(in: tree.root, tree: tree, ["worktree", "list", "--porcelain", "-z"])
         try checkIdentity(tree)
         return try GitParser.worktrees(result.bytes)
@@ -200,6 +218,73 @@ struct GitClient: Sendable {
         let observed = try identifiedTree(root: tree.root, gitDir: tree.gitDir,
                                           common: tree.commonDir, bare: tree.isBare)
         guard observed == tree else { throw GitReadError.identityChanged }
+        try checkMarker(tree)
+    }
+
+    /// A copied .git file can make rev-parse report a new root for another repository.
+    /// Validate the marker and, for a linked tree, the reverse pointer in its own registration.
+    private func checkMarker(_ tree: Worktree) throws {
+        if tree.isBare { return }
+        let marker = tree.root + "/.git"
+        var info = stat()
+        guard lstat(marker, &info) == 0 else { throw GitReadError.identityChanged }
+        if info.st_mode & S_IFMT == S_IFDIR {
+            guard !tree.isLinked, tree.gitDir == marker else { throw GitOwnershipError.invalidMarker }
+            return
+        }
+        guard info.st_mode & S_IFMT == S_IFREG,
+              try pointer(marker, prefix: "gitdir: ") == tree.gitDir else {
+            throw GitOwnershipError.invalidMarker
+        }
+        if tree.isLinked {
+            let directory = URL(fileURLWithPath: tree.gitDir, isDirectory: true)
+            guard directory.deletingLastPathComponent().path == tree.commonDir + "/worktrees",
+                  try pointer(tree.gitDir + "/gitdir", prefix: "") == marker else {
+                throw GitOwnershipError.invalidRegistration
+            }
+        }
+    }
+
+    /// Read only bounded, regular metadata files. The reverse path can be relative
+    /// when a worktree was created with --relative-paths.
+    private func pointer(_ file: String, prefix: String) throws -> String {
+        let fd = Darwin.open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw GitOwnershipError.invalidMarker }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size > 0, info.st_size <= Int(PATH_MAX) + 16 else { throw GitOwnershipError.invalidMarker }
+        var bytes = [UInt8](repeating: 0, count: Int(info.st_size))
+        let size = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        guard size == bytes.count, bytes.starts(with: prefix.utf8) else { throw GitOwnershipError.invalidMarker }
+        while bytes.last == 10 || bytes.last == 13 { bytes.removeLast() }
+        let value = bytes.dropFirst(prefix.utf8.count)
+        guard !value.isEmpty, !value.contains(0), let path = String(bytes: value, encoding: .utf8) else {
+            throw GitOwnershipError.invalidMarker
+        }
+        let base = URL(fileURLWithPath: file).deletingLastPathComponent().path
+        return URL(fileURLWithPath: path.hasPrefix("/") ? path : base + "/" + path).resolvingSymlinksInPath().path
+    }
+
+    /// Submodules and explicitly mapped separate Git directories point back through
+    /// core.worktree. Without that evidence only private metadata inside this root is safe.
+    private func verifySeparateDirectory(_ tree: Worktree) async throws {
+        let components = tree.gitDir.split(separator: "/")
+        guard components.last?.lowercased() != ".git" else { throw GitOwnershipError.externalDirectory }
+        let setting = try await GitProcess.run(in: tree.root, tree: tree,
+            ["config", "--local", "--no-includes", "--null", "--get", "core.worktree"],
+            accepting: [0, 1], limit: Int(PATH_MAX) + 1)
+        if setting.status == 1 {
+            guard tree.gitDir.hasPrefix(tree.root + "/"),
+                  !components.contains(where: { $0.lowercased() == ".git" }) else {
+                throw GitOwnershipError.externalDirectory
+            }
+            return
+        }
+        guard setting.bytes.last == 0, let path = String(data: setting.bytes.dropLast(), encoding: .utf8),
+              !path.isEmpty, !path.utf8.contains(0) else { throw GitOwnershipError.externalDirectory }
+        let root = path.hasPrefix("/") ? path : tree.gitDir + "/" + path
+        guard try canonicalDirectory(root) == tree.root else { throw GitOwnershipError.externalDirectory }
     }
 
     /// A status or diff may run a configured clean/process filter. Ask Git for

@@ -124,11 +124,31 @@ struct SessionBinding: Equatable, Sendable, Codable {
     let cwd: String
     let attachments: [TreeAttachment]
     let trees: [Worktree]
-    init(session: LocalSession, trees: [Worktree]) {
+    /// Preserves the targets as they were when the choice was made. Missing paths are
+    /// omitted from the map. An absent map denotes a record from before this check.
+    let resolvedPaths: [String: String]?
+
+    init(session: LocalSession, trees: [Worktree], resolvedPaths: [String: String]? = nil) {
         key = session.key
         cwd = session.cwd
         attachments = session.attachments
         self.trees = trees
+        self.resolvedPaths = resolvedPaths ?? Self.resolvePaths(session)
+    }
+
+    static func resolvePaths(_ session: LocalSession) -> [String: String] {
+        var inputs: Set<String> = [session.cwd]
+        for attachment in session.attachments {
+            inputs.insert(attachment.root)
+            if let base = attachment.workspaceRoot { inputs.insert(base) }
+        }
+        var result: [String: String] = [:]
+        for input in inputs {
+            guard input.hasPrefix("/"), !input.utf8.contains(0), let target = realpath(input, nil) else { continue }
+            defer { free(target) }
+            result[input] = String(validatingUTF8: target)
+        }
+        return result
     }
 }
 

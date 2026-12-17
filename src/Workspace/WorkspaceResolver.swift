@@ -35,6 +35,20 @@ actor WorkspaceResolver {
         let discovery: Discovery
         let timestamp = ProcessInfo.processInfo.systemUptime
 
+        init?(options: ScanOptions, stamps: [DirectoryStamp], discovery: Discovery) {
+            self.options = options
+            self.discovery = discovery
+            var sources = stamps
+            for tree in discovery.trees where !tree.isBare && tree.gitDir != tree.root + "/.git" {
+                // Reverse ownership can change without a single edit in the scanned directory.
+                for file in tree.isLinked ? ["gitdir", "commondir"] : ["config"] {
+                    guard let stamp = DirectoryStamp(tree.gitDir + "/" + file) else { return nil }
+                    sources.append(stamp)
+                }
+            }
+            self.stamps = sources
+        }
+
         func valid(for requested: ScanOptions) -> Bool {
             options == requested && ProcessInfo.processInfo.systemUptime - timestamp < 20 &&
                 stamps.allSatisfy(\.isCurrent)
@@ -53,6 +67,10 @@ actor WorkspaceResolver {
     func clear(_ key: SessionKey) {
         lastSelection.removeValue(forKey: key)
         pending.removeValue(forKey: key)
+    }
+
+    func validate(_ tree: Worktree, options: ScanOptions) async throws {
+        _ = try await validate([tree], scope: WorkspaceScope(options))
     }
 
     func scan(_ directory: String, options: ScanOptions, force: Bool) async throws -> ScanResult {
@@ -92,11 +110,12 @@ actor WorkspaceResolver {
         let recorded = previousVisit?.key == key ? previousVisit : nil
         let previous = explicit ?? lastSelection[key] ?? recorded
         let scope = WorkspaceScope(options)
+        let evidence = SessionBinding.resolvePaths(session)
         let result: Resolution
         do {
             let cwd = try scope.directory(session.cwd)
             result = try await resolve(session, cwd: cwd, previous: previous, explicit: explicit != nil,
-                                       scope: scope, force: force)
+                                       evidence: evidence, scope: scope, force: force)
         } catch {
             try propagateCancellation(error)
             result = .unavailable(error.localizedDescription)
@@ -104,17 +123,22 @@ actor WorkspaceResolver {
         try Task.checkCancellation()
         guard pending[key] == ticket else { throw CancellationError() }
         if case let .selected(trees, _) = result {
-            lastSelection[key] = SessionBinding(session: session, trees: trees)
+            guard SessionBinding.resolvePaths(session) == evidence else {
+                return .unavailable("识别期间路径指向已变化，请刷新后重新确认。")
+            }
+            lastSelection[key] = SessionBinding(session: session, trees: trees, resolvedPaths: evidence)
         }
         return result
     }
 
     private func resolve(_ session: LocalSession, cwd: String, previous: SessionBinding?,
-                         explicit: Bool, scope: WorkspaceScope, force: Bool) async throws -> Resolution {
+                         explicit: Bool, evidence: [String: String], scope: WorkspaceScope, force: Bool) async throws -> Resolution {
         var failure: String?
         if let previous {
-            if previous.cwd != session.cwd || Set(previous.attachments) != Set(session.attachments) {
-                let path = previous.trees.first?.root ?? previous.cwd
+            if previous.cwd != session.cwd || Set(previous.attachments) != Set(session.attachments)
+                || previous.resolvedPaths != evidence {
+                let changed = previous.resolvedPaths?.first(where: { evidence[$0.key] != $0.value })
+                let path = changed?.value ?? previous.trees.first?.root ?? previous.cwd
                 failure = "会话目录或工作树附件已变化，请重新确认。原路径 · \(path)"
             } else if explicit && !previous.trees.isEmpty {
                 do {
@@ -127,7 +151,8 @@ actor WorkspaceResolver {
             }
         }
 
-        var found = try await candidates(session, cwd: cwd, previous: explicit ? nil : previous,
+        let mayTransfer = !explicit && previous?.resolvedPaths != nil
+        var found = try await candidates(session, cwd: cwd, previous: mayTransfer ? previous : nil,
                                          scope: scope, force: force || failure != nil)
         if found.verifiedTransfer && found.targets.count == 1 && found.warnings.isEmpty {
             return .selected(found.trees, reason: describe("工作目录和附件已共同移交至独立工作树", found.targets))

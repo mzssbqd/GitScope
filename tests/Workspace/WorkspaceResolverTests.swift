@@ -449,3 +449,177 @@ extension WorkspaceResolverTests {
         XCTAssertFalse(calls.contains(outside.root))
     }
 }
+
+extension WorkspaceResolverTests {
+    private func redirect(_ name: String, to path: String) throws -> String {
+        let url = root.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: path)
+        return url.path
+    }
+
+    func testSameCWDStringRetargetedToAnotherTreeRequiresNewChoiceAfterRestart() async throws {
+        let a = try await tree("A")
+        let b = try await tree("B")
+        let link = try redirect("alias", to: a.root)
+        let active = session(cwd: link)
+        let original = SessionBinding(session: active, trees: [a])
+        let encoded = try JSONEncoder().encode(original)
+        _ = try redirect("alias", to: b.root)
+        let saved = try JSONDecoder().decode(SessionBinding.self, from: encoded)
+        let result = try await resolver.resolve(active, binding: saved, options: .init(), force: false)
+        XCTAssertEqual(choose(result), [b])
+        if case let .choose(_, reason) = result { XCTAssertTrue(reason.contains(a.root)) }
+        let calls = await probe.calls
+        XCTAssertFalse(calls.contains(a.root))
+        let updated = SessionBinding(session: active, trees: [b])
+        let accepted = try await resolver.resolve(active, binding: updated, options: .init(), force: false)
+        XCTAssertEqual(selected(accepted), [b])
+    }
+
+    func testAttachmentRootAndWorkspaceRootRetargetIndependently() async throws {
+        let main = try await tree("main")
+        let linked = try await tree("one", linkedTo: main)
+        let other = try await tree("two", linkedTo: main)
+        let target = try redirect("alias", to: linked.root)
+        let base = try redirect("base", to: main.root)
+        let active = session(cwd: main.root, attachments: [.init(root: target, workspaceRoot: base)])
+        let original = SessionBinding(session: active, trees: [main])
+        _ = try redirect("alias", to: other.root)
+        let changedRoot = try await resolver.resolve(active, binding: original, options: .init(), force: false)
+        XCTAssertEqual(choose(changedRoot), [main, other])
+        _ = try redirect("alias", to: linked.root)
+        _ = try redirect("base", to: other.root)
+        let changedBase = try await resolver.resolve(active, binding: original, options: .init(), force: false)
+        XCTAssertEqual(choose(changedBase), [main, linked])
+    }
+
+    func testAliasChangedDuringProbeCannotConfirmOldTarget() async throws {
+        let a = try await tree("A")
+        let b = try await tree("B")
+        let link = try redirect("alias", to: a.root)
+        let active = session(cwd: link)
+        let saved = SessionBinding(session: active, trees: [a])
+        let worker = resolver!
+        await probe.pause(a.root)
+        let pending = Task { try await worker.resolve(active, binding: saved, options: .init(), force: true) }
+        for _ in 0..<500 {
+            if await probe.paused { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let paused = await probe.paused
+        XCTAssertTrue(paused)
+        _ = try redirect("alias", to: b.root)
+        await probe.resume()
+        let result = try await pending.value
+        guard case .unavailable = result else { return XCTFail("路径变化时仍选中了旧目标") }
+    }
+
+    func testLegacyBindingWithNoPathEvidenceCanBeReadButRequiresConfirmation() async throws {
+        let current = try await tree("current")
+        let active = session(cwd: current.root)
+        let data = try JSONEncoder().encode(SessionBinding(session: active, trees: [current]))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "resolvedPaths")
+        let saved = try JSONDecoder().decode(SessionBinding.self, from: JSONSerialization.data(withJSONObject: object))
+        let result = try await resolver.resolve(active, binding: saved, options: .init(), force: false)
+        XCTAssertEqual(choose(result), [current])
+    }
+
+    func testCopiedGitFileNeverEntersPreviewsOrRestoredReads() async throws {
+        let git = GitClient()
+        let worker = WorkspaceResolver(git: git)
+        let external = try directory("outside")
+        let allowed = try directory("inside")
+        let real = try directory("inside/real")
+        let fake = try directory("inside/alias")
+        try fixtureGit("init", "-q", "-b", "main", external)
+        try fixtureGit("-C", external, "commit", "-q", "--allow-empty", "-m", "outside")
+        try fixtureGit("init", "-q", "-b", "main", real)
+        let source = try await git.probe(external)
+        let outside = try XCTUnwrap(source)
+        try Data("gitdir: \(outside.gitDir)\n".utf8).write(to: URL(fileURLWithPath: fake + "/.git"))
+        let old = Worktree(root: fake, gitDir: outside.gitDir, commonDir: outside.commonDir,
+                           repositoryIdentity: outside.repositoryIdentity)
+        let options = ScanOptions(allowedRoots: [allowed])
+        let direct = try await worker.resolve(session(cwd: fake), binding: nil, options: options, force: false)
+        guard case let .unavailable(reason) = direct else { return XCTFail("错误识别了另一仓库") }
+        XCTAssertTrue(reason.contains("关联证据"))
+        let group = try await worker.scan(allowed, options: options, force: false)
+        XCTAssertEqual(group.trees.map(\.root), [real])
+        XCTAssertFalse(group.warnings.isEmpty)
+        let subject = session(cwd: allowed)
+        let bound = SessionBinding(session: subject, trees: [old])
+        let result = try await worker.resolve(subject, binding: bound, options: options, force: true)
+        XCTAssertEqual(choose(result).map(\.root), [real])
+        do {
+            try await worker.validate(old, options: options)
+            XCTFail("固定或历史目标绕过了归属检查")
+        } catch is WorkspaceIssue {}
+        do {
+            _ = try await git.snapshot(old)
+            XCTFail("外部 Git 元数据被用于快照")
+        } catch GitOwnershipError.externalDirectory {}
+        do {
+            _ = try await git.history(old, skip: 0, limit: 5)
+            XCTFail("外部 Git 元数据被用于历史记录")
+        } catch GitOwnershipError.externalDirectory {}
+        do {
+            _ = try await git.worktrees(old)
+            XCTFail("外部 Git 元数据被用于工作树列表")
+        } catch GitOwnershipError.externalDirectory {}
+    }
+
+    func testSeparateMetadataRequiresBackReferenceOutsideTheWorkspace() async throws {
+        let git = GitClient()
+        let worker = WorkspaceResolver(git: git)
+        let folder = try directory("projects")
+        let work = try directory("projects/work")
+        let metadata = root.appendingPathComponent("separate metadata").path
+        try fixtureGit("init", "-q", "-b", "main", "--separate-git-dir=" + metadata, work)
+        let unknown = try await worker.scan(work, options: .init(), force: true)
+        XCTAssertTrue(unknown.trees.isEmpty)
+        XCTAssertTrue(unknown.warnings.contains(where: { $0.contains("关联证据") }))
+        try fixtureGit("-C", work, "config", "core.worktree", "../projects/work")
+        let confirmed = try await worker.scan(work, options: .init(), force: true)
+        XCTAssertEqual(confirmed.trees.map(\.root), [work])
+        let checked = try XCTUnwrap(confirmed.trees.first)
+        let state = try await git.snapshot(checked)
+        XCTAssertEqual(state.branch, "main")
+        let firstScan = try await worker.scan(folder, options: .init(), force: true)
+        XCTAssertEqual(firstScan.trees, [checked])
+        try fixtureGit("-C", work, "config", "--unset", "core.worktree")
+        let stale = try await worker.scan(folder, options: .init(), force: false)
+        XCTAssertTrue(stale.trees.isEmpty)
+        XCTAssertFalse(stale.warnings.isEmpty)
+        do {
+            _ = try await git.snapshot(checked)
+            XCTFail("工作树回指已失效，仍然允许读取")
+        } catch GitOwnershipError.externalDirectory {}
+        let internalWork = try directory("inside")
+        try fixtureGit("init", "-q", "-b", "main", "--separate-git-dir=" + internalWork + "/metadata", internalWork)
+        let local = try await worker.scan(internalWork, options: .init(), force: true)
+        XCTAssertEqual(local.trees.map(\.root), [internalWork])
+    }
+
+    func testRelativeLinkedRegistrationRejectsWrongReversePointer() async throws {
+        let git = GitClient()
+        let worker = WorkspaceResolver(git: git)
+        let original = try directory("main")
+        let path = root.appendingPathComponent("relative linked").path
+        let impostor = try directory("other")
+        try fixtureGit("init", "-q", "-b", "main", original)
+        try fixtureGit("-C", original, "commit", "--allow-empty", "-qm", "initial")
+        try fixtureGit("-C", original, "worktree", "add", "--relative-paths", "-q", "-b", "feature", path)
+        let result = try await worker.scan(path, options: .init(), force: true)
+        let valid = try XCTUnwrap(result.trees.first)
+        XCTAssertEqual(valid.root, path)
+        XCTAssertTrue(valid.isLinked)
+        try Data("gitdir: \(valid.gitDir)\n".utf8).write(to: URL(fileURLWithPath: impostor + "/.git"))
+        let wrong = try await worker.scan(impostor, options: .init(), force: true)
+        XCTAssertTrue(wrong.trees.isEmpty)
+        XCTAssertFalse(wrong.warnings.isEmpty)
+        let state = try await git.snapshot(valid)
+        XCTAssertEqual(state.branch, "feature")
+    }
+}
