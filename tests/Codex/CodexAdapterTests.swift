@@ -1,0 +1,317 @@
+import Darwin
+import Foundation
+import SQLite3
+import XCTest
+
+/// These stores contain only synthetic routes and metadata. There is deliberately no title column.
+private final class FixtureStore {
+    let url: URL
+    private var connection: OpaquePointer?
+
+    init(_ url: URL) throws {
+        self.url = url
+        guard sqlite3_open(url.path, &connection) == SQLITE_OK else { throw CodexReadError.unavailable }
+    }
+
+    func execute(_ sql: String) throws {
+        guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
+            throw NSError(domain: "FixtureStore", code: Int(sqlite3_errcode(connection)),
+                          userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(connection))])
+        }
+    }
+
+    func close() {
+        sqlite3_close(connection)
+        connection = nil
+    }
+
+    deinit { close() }
+}
+
+final class CodexAdapterTests: XCTestCase {
+    private let owner = "electron-owner-atoms:" + String(repeating: "a", count: 64)
+    private let first = "018f1111-2222-7333-a444-555555555555"
+    private let second = "018f1111-2222-7333-b444-666666666666"
+    private var home: URL!
+    private var global: FixtureStore!
+    private var threads: FixtureStore!
+    private var adapter: CodexAdapter!
+
+    override func setUpWithError() throws {
+        home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        global = try FixtureStore(home.appendingPathComponent(".codex-global-state.sqlite"))
+        threads = try FixtureStore(home.appendingPathComponent("state_5.sqlite"))
+        try global.execute("""
+            CREATE TABLE settings(scope TEXT, key TEXT, value TEXT);
+            INSERT INTO settings VALUES('\(owner)', 'desktop-last-route-v1', '"/local/\(first)"');
+            INSERT INTO settings VALUES('other', 'desktop-last-route-v1', '"/local/\(second)"');
+            """)
+        try createThreads(in: threads)
+        adapter = CodexAdapter(home: home)
+    }
+
+    private func createThreads(in store: FixtureStore) throws {
+        try store.execute("""
+            CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, name TEXT, archived INTEGER);
+            CREATE TABLE thread_attachments(thread_id TEXT, attachment_type TEXT, payload TEXT);
+            INSERT INTO threads VALUES('\(first)', '/project', '测试项目', 0);
+            INSERT INTO threads VALUES('\(second)', '/project', '独立工作树', 0);
+            INSERT INTO thread_attachments VALUES('\(first)', 'other', 'malformed');
+            INSERT INTO thread_attachments VALUES('\(second)', 'worktree', '{"root":"/checked","workspaceRoot":"/project"}');
+            """)
+    }
+
+    override func tearDown() async throws {
+        await adapter?.close()
+        global?.close()
+        threads?.close()
+        if let home { try FileManager.default.removeItem(at: home) }
+    }
+
+    private func setRoute(_ route: String) throws {
+        try global.execute("UPDATE settings SET value='\(route)' WHERE scope='\(owner)' AND key='desktop-last-route-v1'")
+    }
+
+    private func local(force: Bool = false) async throws -> LocalSession {
+        let signal = try await adapter.read(force: force)
+        guard case .local(let session) = signal else {
+            XCTFail("期望获得本地会话，收到 \(signal)")
+            throw CodexReadError.invalid
+        }
+        return session
+    }
+
+    private func expectError(_ expected: CodexReadError) async {
+        do {
+            _ = try await adapter.read(force: false)
+            XCTFail("读取应失败")
+        } catch {
+            XCTAssertEqual(error as? CodexReadError, expected)
+        }
+    }
+
+    private func expectUncertain() async throws {
+        guard case .uncertain = try await adapter.read(force: false) else { return XCTFail("不应自动选定会话") }
+    }
+
+    func testReadOnlySessionOwnerAndStableProfile() async throws {
+        let initialGlobal = try Data(contentsOf: global.url)
+        let initialThreads = try Data(contentsOf: threads.url)
+        let session = try await local()
+        XCTAssertEqual(session.key.id, first)
+        XCTAssertEqual(session.cwd, "/project")
+        XCTAssertEqual(session.name, "测试项目")
+        XCTAssertEqual(session.attachments, [])
+        XCTAssertEqual(session.key.profile.count, 64)
+        XCTAssertFalse(session.key.profile.contains(owner))
+        await adapter.close()
+        let reopened = try await local(force: true)
+        XCTAssertEqual(reopened, session)
+        XCTAssertEqual(try Data(contentsOf: global.url), initialGlobal)
+        XCTAssertEqual(try Data(contentsOf: threads.url), initialThreads)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path).count, 2)
+        try global.execute("UPDATE settings SET scope=replace(scope,'aaaa','bbbb') WHERE scope='\(owner)'")
+        let newOwner = try await local()
+        XCTAssertNotEqual(newOwner.key.profile, session.key.profile)
+    }
+
+    func testAlternatingRoutesAndSameSessionHandoff() async throws {
+        for n in 0..<12 {
+            let id = n.isMultiple(of: 2) ? first : second
+            try setRoute("\"/local/\(id)\"")
+            let session = try await local()
+            XCTAssertEqual(session.key.id, id)
+            XCTAssertEqual(session.attachments, id == first ? [] : [TreeAttachment(root: "/checked", workspaceRoot: "/project")])
+            try threads.execute("UPDATE threads SET name='后台输出' WHERE id!='\(id)'")
+            let afterBackground = try await local()
+            XCTAssertEqual(afterBackground.key.id, id)
+        }
+        try threads.execute("""
+            UPDATE threads SET cwd='/移交' WHERE id='\(second)';
+            UPDATE thread_attachments SET payload='{"root":"/移交"}' WHERE thread_id='\(second)';
+            """)
+        let moved = try await local()
+        XCTAssertEqual(moved.cwd, "/移交")
+        XCTAssertEqual(moved.attachments, [TreeAttachment(root: "/移交", workspaceRoot: nil)])
+        try threads.execute("DELETE FROM thread_attachments")
+        let detached = try await local()
+        XCTAssertTrue(detached.attachments.isEmpty)
+    }
+
+    func testRouteGrammarExcludesUnverifiedHostsAndIDs() async throws {
+        for value in ["{}", "[]", "42", "/local/\(first)", "\"/local/\(first)?a=1\"",
+                      "\"/local/../\(first)\"", "\"/local/\(first)/extra\"", "\"/local/\(first.uppercased())\"",
+                      "\"/local/abc\"", "\"other\"", "\"/local/018f1111-2222-7333-a444-777777777777\""] {
+            try setRoute(value)
+            try await expectUncertain()
+        }
+        for page in ["/", "/settings", "/settings/app", "/chat/1234", "/remote/\(first)"] {
+            try setRoute("\"\(page)\"")
+            guard case .inactive = try await adapter.read(force: false) else { return XCTFail("应退出当前会话") }
+        }
+        try setRoute("\"/local/\(first)\"")
+        try threads.execute("UPDATE threads SET archived=1 WHERE id='\(first)'")
+        try await expectUncertain()
+    }
+
+    func testCustomSidebarRouteUsesOnlyRouteAndRejectsAmbiguousEnvelopes() async throws {
+        let location = "custom:\(second):018f1111-2222-7333-b444-888888888888"
+        let row = #"{"sidebarThreadLocationId":"\#(location)"}"#
+        try setRoute(#"{"route":"/local/\#(first)","row":\#(row)}"#)
+        let selected = try await local()
+        XCTAssertEqual(selected.key.id, first)
+        try setRoute(#"{"row":\#(row),"route":"/local/\#(second)"}"#)
+        let changed = try await local()
+        XCTAssertEqual(changed.key.id, second)
+        for invalid in [
+            #"{"route":"/local/\#(first)","row":\#(row),"host":"remote"}"#,
+            #"{"route":"/local/\#(first)","route":"/local/\#(second)","row":\#(row)}"#,
+            #"{"route":"/local/\#(first)","row":{"sidebarThreadLocationId":"remote:\#(second):\#(first)"}}"#,
+            #"{"route":"/local/\#(first)","row":{"sidebarThreadLocationId":"\#(location)","host":"remote"}}"#,
+            #"{"route":"/local/\#(first)","row":{"sidebarThreadLocationId":"custom:a:b"}}"#,
+            #"{"route":"/local/\#(first)","row":null}"#,
+            #"{"route":"/local/\#(first)"}"#
+        ] {
+            try setRoute(invalid)
+            try await expectUncertain()
+        }
+        try setRoute(#"{"route":"/remote/\#(first)","row":\#(row)}"#)
+        guard case .inactive = try await adapter.read(force: false) else { return XCTFail("排除远程会话") }
+    }
+
+    func testAmbiguousOwnerAndDuplicateRouteAreRejected() async throws {
+        let other = "electron-owner-atoms:" + String(repeating: "b", count: 64)
+        try global.execute("INSERT INTO settings VALUES('\(other)','unrelated','null')")
+        try await expectUncertain()
+        try global.execute("DELETE FROM settings WHERE scope='\(other)'; INSERT INTO settings SELECT * FROM settings")
+        try await expectUncertain()
+        try global.execute("DELETE FROM settings; INSERT INTO settings VALUES('electron-owner-atoms:abc','desktop-last-route-v1','null')")
+        try await expectUncertain()
+    }
+
+    func testMalformedWorktreeAttachmentsCannotFallBackToCwd() async throws {
+        try setRoute("\"/local/\(second)\"")
+        for payload in ["{}", "invalid", #"{"root":false}"#, #"{"root":"relative"}"#,
+                        #"{"root":"/ok","workspaceRoot":"host:path"}"#, #"{"root":"//example/remote"}"#] {
+            try threads.execute("UPDATE thread_attachments SET payload='\(payload)' WHERE thread_id='\(second)'")
+            await expectError(.invalid)
+        }
+        try threads.execute("UPDATE thread_attachments SET payload='{\"root\":\"/ok\"}' WHERE thread_id='\(second)'")
+        try threads.execute("UPDATE threads SET cwd='non-local' WHERE id='\(second)'")
+        await expectError(.invalid)
+    }
+
+    func testSchemaAndVersionChangesDoNotReturnCachedSelection() async throws {
+        _ = try await local()
+        let extra = try FixtureStore(home.appendingPathComponent("state_6.sqlite"))
+        try createThreads(in: extra)
+        await expectError(.multiple)
+        try extra.execute("UPDATE threads SET cwd='/replacement'")
+        extra.close()
+        threads.close()
+        XCTAssertEqual(rename(extra.url.path, threads.url.path), 0)
+        let replacement = try await local()
+        XCTAssertEqual(replacement.cwd, "/replacement")
+        threads = try FixtureStore(home.appendingPathComponent("state_5.sqlite"))
+        try threads.execute("ALTER TABLE threads DROP COLUMN name")
+        await expectError(.incompatible)
+        try threads.execute("ALTER TABLE threads ADD COLUMN name TEXT")
+        let repaired = try await local()
+        XCTAssertNil(repaired.name)
+    }
+
+    func testAtomicReplacementWhileOldConnectionIsCached() async throws {
+        let original = try await local()
+        let newStore = try FixtureStore(home.appendingPathComponent("next.sqlite"))
+        try createThreads(in: newStore)
+        try newStore.execute("UPDATE threads SET cwd='/replaced'")
+        newStore.close()
+        threads.close()
+        XCTAssertEqual(rename(newStore.url.path, threads.url.path), 0)
+        let replacement = try await local()
+        XCTAssertEqual(replacement.key, original.key)
+        XCTAssertEqual(replacement.cwd, "/replaced")
+    }
+
+    func testBusyRetryPermissionDenialAndDatabaseRecovery() async throws {
+        _ = try await local()
+        try threads.execute("BEGIN EXCLUSIVE")
+        let start = ProcessInfo.processInfo.systemUptime
+        await expectError(.busy)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1.0)
+        try threads.execute("ROLLBACK")
+        _ = try await local()
+        XCTAssertEqual(chmod(threads.url.path, 0o000), 0)
+        await expectError(.access)
+        XCTAssertEqual(chmod(threads.url.path, 0o600), 0)
+        _ = try await local()
+        await adapter.close()
+        threads.close()
+        try FileManager.default.removeItem(at: threads.url)
+        await expectError(.missing)
+    }
+
+    func testLiveWALRefreshAndClosedWALNeverCreatesSidecars() async throws {
+        try threads.execute("PRAGMA journal_mode=WAL; UPDATE threads SET cwd='/wal'")
+        let initial = try await local()
+        XCTAssertEqual(initial.cwd, "/wal")
+        try threads.execute("UPDATE threads SET cwd='/new'")
+        let changed = try await local()
+        XCTAssertEqual(changed.cwd, "/new")
+        await adapter.close()
+        try threads.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        threads.close()
+        // Apple SQLite can retain a zero-length WAL after the last writer closes.
+        // Explicitly model an inactive fixture with neither companion file present.
+        for suffix in ["-wal", "-shm"] {
+            let path = threads.url.path + suffix
+            if FileManager.default.fileExists(atPath: path) {
+                try FileManager.default.removeItem(atPath: path)
+            }
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: home.path).sorted()
+        XCTAssertFalse(names.contains("state_5.sqlite-shm"))
+        await expectError(.busy)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path).sorted(), names)
+    }
+
+    func testTitleVerificationConflictsSameNameAndClientExit() async throws {
+        let exact = WindowEvidence(running: true, frontmost: true, count: 1, title: "测试项目", trusted: true)
+        let matched = try await adapter.read(force: false, window: exact, verifyTitle: true)
+        XCTAssertTrue(matched.verified)
+        try threads.execute("UPDATE threads SET name='测试项目' WHERE id='\(second)'")
+        let duplicate = try await adapter.read(force: false, window: exact, verifyTitle: true)
+        guard case .uncertain = duplicate.signal else { return XCTFail("同名会话不可自动确认") }
+        try threads.execute("UPDATE threads SET name='新会话' WHERE id='\(second)'")
+        for window in [
+            WindowEvidence(running: true, frontmost: true, count: 1, title: "另一个项目", trusted: true),
+            WindowEvidence(running: true, frontmost: true, count: 2, title: "测试项目", trusted: true),
+            WindowEvidence(running: true, frontmost: true, count: 2),
+            WindowEvidence(running: true, frontmost: true, count: 1, trusted: true),
+            WindowEvidence(running: true, frontmost: true, title: "测试项目", trusted: true)
+        ] {
+            let status = try await adapter.read(force: false, window: window, verifyTitle: true)
+            guard case .uncertain = status.signal else { return XCTFail("不可确认的窗口应提示用户") }
+            XCTAssertFalse(status.verified)
+        }
+        for window in [WindowEvidence(running: true, frontmost: true, count: 1),
+                       WindowEvidence(running: true, frontmost: false, count: 2, trusted: true)] {
+            let status = try await adapter.read(force: true, window: window, verifyTitle: true)
+            guard case .local = status.signal else { return XCTFail("应提供最近会话信号") }
+            XCTAssertFalse(status.verified)
+        }
+        let exited = try await adapter.read(force: true, window: .init(running: false, frontmost: false), verifyTitle: true)
+        guard case .inactive = exited.signal else { return XCTFail("客户端退出后不可跟随") }
+        let reopened = try await adapter.read(force: false, window: exact, verifyTitle: true)
+        XCTAssertTrue(reopened.verified)
+    }
+
+    func testWindowGeometryFiltersMenusAndSmallPanels() {
+        XCTAssertTrue(CodexWindow.isMainWindow(layer: 0, alpha: 1, width: 980, height: 760))
+        XCTAssertFalse(CodexWindow.isMainWindow(layer: 25, alpha: 1, width: 1400, height: 600))
+        XCTAssertFalse(CodexWindow.isMainWindow(layer: 0, alpha: 0, width: 900, height: 760))
+        XCTAssertFalse(CodexWindow.isMainWindow(layer: 0, alpha: 1, width: 400, height: 600))
+        XCTAssertFalse(CodexWindow.isMainWindow(layer: 0, alpha: 1, width: 700, height: 150))
+    }
+}
