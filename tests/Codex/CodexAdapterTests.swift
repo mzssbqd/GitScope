@@ -116,6 +116,22 @@ final class CodexAdapterTests: XCTestCase {
         XCTAssertNotEqual(newOwner.key.profile, session.key.profile)
     }
 
+    func testParentAliasWorksButDatabaseSymlinkIsRefused() async throws {
+        let alias = home.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: home)
+        defer { try? FileManager.default.removeItem(at: alias) }
+        adapter = CodexAdapter(home: alias)
+        let fromAlias = try await local()
+        XCTAssertEqual(fromAlias.key.id, first)
+        await adapter.close()
+        global.close()
+        let file = global.url
+        let moved = home.appendingPathComponent("moved.sqlite")
+        try FileManager.default.moveItem(at: file, to: moved)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: moved)
+        await expectError(.access)
+    }
+
     func testAlternatingRoutesAndSameSessionHandoff() async throws {
         for n in 0..<12 {
             let id = n.isMultiple(of: 2) ? first : second

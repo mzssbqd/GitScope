@@ -83,12 +83,20 @@ final class MetadataDatabase {
         }
         var connection: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_PRIVATECACHE | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW
-        let result = sqlite3_open_v2(url.path, &connection, flags, nil)
+        // Foundation abbreviates /private/var to /var on macOS. NOFOLLOW also rejects
+        // that parent alias. Resolve only the directory, never the database file itself.
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
+            throw CodexReadError.file(errno)
+        }
+        defer { free(parent) }
+        let physicalPath = String(cString: parent) + "/" + url.lastPathComponent
+        let result = sqlite3_open_v2(physicalPath, &connection, flags, nil)
         guard result == SQLITE_OK, let connection else {
             sqlite3_close(connection)
             throw CodexReadError.sqlite(result)
         }
         handle = connection
+        guard try DatabaseIdentity(url: url) == identity else { throw CodexReadError.transitioning }
         guard sqlite3_db_readonly(handle, "main") == 1 else { throw CodexReadError.access }
         sqlite3_busy_timeout(handle, 75)
         let setup = sqlite3_exec(handle, "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;", nil, nil, nil)
