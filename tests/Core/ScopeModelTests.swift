@@ -107,6 +107,47 @@ final class ScopeModelTests: XCTestCase {
         try await ready { model.focusedSnapshot(first) != nil }
     }
 
+    func testInspectionDistinguishesReadableReposFromMatchingSessions() async throws {
+        let (model, reader, a, b, _, second) = try fixture()
+        defer { model.stop() }
+        model.accept(input(.local(b)))
+        try await ready { model.focusedSnapshot(second) != nil }
+        await reader.set(input(.local(a), front: false))
+        let stale = await model.inspect()
+        XCTAssertEqual(stale.last?.ok, false)
+        XCTAssertTrue(stale.last?.outcome.contains("上次选择不同") == true)
+        XCTAssertEqual(model.focus.session, b)
+        let moved = LocalSession(key: b.key, cwd: a.cwd, name: b.name, attachments: [])
+        await reader.set(input(.local(moved)))
+        let handoff = await model.inspect()
+        XCTAssertEqual(handoff.last?.ok, false)
+        XCTAssertTrue(handoff.last?.outcome.contains("附件已变化") == true)
+        await reader.set(input(.local(b), front: false))
+        let healthy = await model.inspect()
+        XCTAssertEqual(healthy.last?.ok, true)
+        model.pin(second)
+        try await ready { model.focusedSnapshot(second) != nil }
+        await reader.set(input(.local(a)))
+        let pinned = await model.inspect()
+        XCTAssertEqual(pinned.last?.ok, true)
+        XCTAssertTrue(pinned.last?.outcome.contains("固定模式") == true)
+    }
+
+    func testInspectionRejectsASelectionChangedDuringGitRead() async throws {
+        let (model, _, a, b, first, second) = try fixture()
+        defer { model.stop() }
+        model.accept(input(.local(a)))
+        try await ready { model.focusedSnapshot(first) != nil }
+        let task = Task { await model.inspect() }
+        try await Task.sleep(for: .milliseconds(20))
+        model.accept(input(.local(b)))
+        try await ready { model.focusedSnapshot(second) != nil }
+        let checks = await task.value
+        XCTAssertEqual(checks.last?.ok, false)
+        XCTAssertTrue(checks.last?.outcome.contains("检查期间") == true)
+        XCTAssertNil(model.focusedSnapshot(first))
+    }
+
     func testExplicitCandidateGroupsAndRestart() async throws {
         let (model, _, a, b, first, second) = try fixture()
         defer { model.stop() }
