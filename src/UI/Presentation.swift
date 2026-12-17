@@ -36,12 +36,25 @@ extension Upstream {
 }
 
 extension Worktree {
+    /// Codex checkouts often reuse the main repository's last path component.
+    /// Keep the enclosing checkout folder visible even with a detached HEAD.
+    var displayName: String {
+        let title = name.singleLine
+        guard isLinked, URL(fileURLWithPath: commonDir).deletingLastPathComponent().lastPathComponent == name
+        else { return title }
+        let parent = URL(fileURLWithPath: root).deletingLastPathComponent().lastPathComponent.singleLine
+        return title + " · " + parent.shortened(to: 10)
+    }
+
     func relativeName(to folder: String?) -> String {
         if let folder {
             let prefix = folder.hasSuffix("/") ? folder : folder + "/"
             if root.hasPrefix(prefix) { return String(root.dropFirst(prefix.count)).singleLine }
+            if root != folder, !folder.hasPrefix(root + "/") {
+                return "…/" + root.split(separator: "/").suffix(2).joined(separator: "/").singleLine
+            }
         }
-        return name.singleLine
+        return displayName
     }
 }
 
@@ -113,7 +126,7 @@ struct MenuLabel: Equatable {
                     help += "\n" + value.branchLabel + " · " + value.headline + "\n" + value.upstream.text
                 } else { suffix = " …" }
                 let branch = density == .full ? value.map { " / " + $0.branchLabel.singleLine.shortened(to: 20) } ?? "" : ""
-                let name = tree.name.singleLine
+                let name = tree.displayName
                 text = prefix + name.shortened(to: 22) + branch + suffix
                 let font = NSFont.menuBarFont(ofSize: 0)
                 func fits(_ value: String) -> Bool {

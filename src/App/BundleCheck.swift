@@ -61,6 +61,12 @@ final class BundleCheck {
                     if let tree = model.focus.candidates.first, let key = model.focus.session?.key {
                         model.bind([tree], key: key)
                     }
+                case "choose-linked":
+                    let linked = model.focus.candidates.filter(\.isLinked)
+                    guard linked.count == 1, let key = model.focus.session?.key else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    model.bind(linked, key: key)
                 case "group":
                     if let key = model.focus.session?.key {
                         model.bind(model.focus.candidates, key: key)

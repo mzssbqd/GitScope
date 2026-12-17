@@ -44,7 +44,7 @@ struct OverviewView: View {
                 IconButton("切换边栏", "sidebar.left") { browser.showingSidebar.toggle() }
                     .keyboardShortcut("s", modifiers: [.control, .command])
                 if let tree = model.browsing {
-                    Text(tree.name.singleLine).font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(tree.displayName).font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                         .help(tree.root)
                     if let value = model.snapshots[tree], !tree.isBare, model.errors[tree] == nil {
                         Label(value.branchLabel, systemImage: "arrow.triangle.branch")

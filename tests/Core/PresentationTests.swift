@@ -62,6 +62,18 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual("短".shortened(to: 6), "短")
     }
 
+    func testSameNamedWorktreesExposeContainingFoldersEvenOnTheSameCommit() {
+        let main = Worktree(root: "/work/Atlas", gitDir: "/work/Atlas/.git", commonDir: "/work/Atlas/.git")
+        let left = Worktree(root: "/trees/1a4e/Atlas", gitDir: main.gitDir + "/worktrees/Atlas", commonDir: main.gitDir)
+        let right = Worktree(root: "/trees/29b0/Atlas", gitDir: main.gitDir + "/worktrees/Atlas1", commonDir: main.gitDir)
+        XCTAssertEqual(main.displayName, "Atlas")
+        XCTAssertEqual(left.displayName, "Atlas · 1a4e")
+        XCTAssertEqual(right.displayName, "Atlas · 29b0")
+        XCTAssertEqual(left.relativeName(to: main.root), "…/1a4e/Atlas")
+        XCTAssertEqual(right.relativeName(to: "/trees"), "29b0/Atlas")
+        XCTAssertEqual(main.relativeName(to: "/work/Atlas/src"), "Atlas")
+    }
+
     @MainActor
     func testDiagnosticRecordCapAndAnonymity() {
         var log = DiagnosticLog()

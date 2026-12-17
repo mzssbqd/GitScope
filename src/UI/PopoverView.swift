@@ -110,7 +110,7 @@ struct PopoverView: View {
     @ViewBuilder private func summary(_ tree: Worktree) -> some View {
         let snapshot = model.focusedSnapshot(tree)
         HStack(spacing: 7) {
-            Text(tree.name.singleLine).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+            Text(tree.displayName).font(.system(size: 18, weight: .semibold)).lineLimit(1)
                 .truncationMode(.middle).layoutPriority(1).help(tree.root)
             if let snapshot, !tree.isBare {
                 Text("/").foregroundStyle(.tertiary)

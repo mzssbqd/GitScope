@@ -66,6 +66,10 @@ class Fixture:
         self.main = repository(root / "Atlas", "trunk")
         self.b = root / "Atlas-work"
         git(self.main, "worktree", "add", "-qb", "feature/layout", str(self.b))
+        self.clones = {"E": root / "1a4e" / "Atlas", "F": root / "29b0" / "Atlas"}
+        for path in self.clones.values():
+            git(self.main, "worktree", "add", "-q", "--detach", str(path))
+        (self.clones["E"] / "left-only.txt").write_text("untracked")
         git(self.a, "switch", "-qc", "feature/time")
         (self.a / "Clock.swift").write_text("let tz = \"Asia/Shanghai\"\n")
         git(self.a, "add", "Clock.swift")
@@ -95,17 +99,21 @@ class Fixture:
         self.thread_db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, name TEXT, archived INTEGER)")
         self.thread_db.execute("CREATE TABLE thread_attachments(thread_id TEXT, attachment_type TEXT, payload TEXT)")
         self.ids = {}
-        for key, repo in [("A", self.a), ("B", self.b), ("C", self.parent), ("D", self.parent), ("L", self.large)]:
+        for key, repo in [("A", self.a), ("B", self.b), ("C", self.parent), ("D", self.parent),
+                          ("E", self.main), ("F", self.main), ("L", self.large)]:
             thread = str(uuid.uuid4())
             self.ids[key] = thread
             self.thread_db.execute("INSERT INTO threads VALUES (?, ?, ?, 0)", (thread, str(repo), "改进时间轴的本地刷新"))
         self.thread_db.commit()
+        for key, path in self.clones.items():
+            self.simulate_attachment(key, path)
         self.select("A")
 
     def simulate_attachment(self, thread, target):
         self.thread_db.execute("DELETE FROM thread_attachments WHERE thread_id = ?", (self.ids[thread],))
         if target:
-            payload = json.dumps({"root": str(target), "workspaceRoot": str(self.a)})
+            workspace = self.main if thread in self.clones else self.a
+            payload = json.dumps({"root": str(target), "workspaceRoot": str(workspace)})
             self.thread_db.execute("INSERT INTO thread_attachments VALUES (?, 'worktree', ?)",
                                    (self.ids[thread], payload))
         self.thread_db.commit()
@@ -258,6 +266,20 @@ def fault_checks(client, fixture):
                           "remote-page"], "burstWrites": 36, "stableBurstSamples": observed}
 
 
+def detached_twins(client, fixture, key, choose=False, capture_to=None):
+    fixture.select(key)
+    if choose:
+        ambiguous = client.wait(lambda r: r["phase"] == "choice" and len(r["candidates"]) == 2 and not r["loading"])
+        assert ambiguous["candidates"] == ["Atlas", "Atlas"] and not ambiguous["confirmed"], ambiguous
+        client.query("popover")
+        if key == "E":
+            capture(client, capture_to, "same-name")
+        client.query("choose-linked")
+    selected = client.wait(lambda r: r["session"] == fixture.ids[key] and r["confirmed"] == ["Atlas"]
+                           and fixture.clones[key].parent.name in r["visibleLabel"])
+    assert not selected["branches"] and selected["dirty"] == [int(key == "E")], selected
+
+
 def capture(client, destination, name):
     if not destination:
         return
@@ -270,7 +292,8 @@ def capture(client, destination, name):
 
 def exercise(executable, fixture, options):
     result = {}
-    start_hash = digest(fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large)
+    roots = (fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large, *fixture.clones.values())
+    start_hash = digest(*roots)
     client = Client(executable, fixture)
     try:
         first = client.target("Aurora", "main")
@@ -337,10 +360,12 @@ def exercise(executable, fixture, options):
                                       if k in ("samples","maxInterval","p95Interval","over50","over100")}
         client.query("close")
         client.wait(lambda r: not r["loading"])
-        assert start_hash == digest(fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large)
+        assert start_hash == digest(*roots)
         result["readOnly"] = True
         latencies = []
         checked_samples = [0]
+        metrics = client.query("metrics")
+        switch_rss = [round(client.usage()[1], 2)]
         def verify_mapping(info):
             for key, tree, ref in [("A", "Aurora", "main"), ("B", "Atlas-work", "feature/layout")]:
                 if info["session"] == fixture.ids[key] and info["confirmed"]:
@@ -355,11 +380,22 @@ def exercise(executable, fixture, options):
             before = time.monotonic()
             client.target(name, branch, audit=verify_mapping)
             latencies.append((time.monotonic() - before) * 1000)
+            if i + 1 == options.switches or (i + 1) % 20 == 0:
+                switch_rss.append(round(client.usage()[1], 2))
+        after = client.query("metrics")
+        result["switchTimer"] = {k: after[k] for k in ("samples","maxInterval","p95Interval","over50","over100")}
+        result["switchRSSMiB"] = switch_rss
+        result["switchGit"] = after["commands"] - metrics["commands"]
         result["mockDatabaseToLabelMs"] = percentile(latencies)
         result["latenciesMs"] = [round(n, 2) for n in latencies]
         result["mappingChecks"] = checked_samples[0]
         assert result["mockDatabaseToLabelMs"]["p95"] < 2000
         result["faultChecks"] = fault_checks(client, fixture)
+        for key in ("E", "F"):
+            detached_twins(client, fixture, key, choose=True, capture_to=options.capture)
+        for key in ("E", "F", "E"):
+            detached_twins(client, fixture, key)
+        assert start_hash == digest(*roots)
         fixture.select("A")
         client.target("Aurora")
         client.query("pin")
@@ -459,6 +495,13 @@ def exercise(executable, fixture, options):
         fixture.select("D")
         client.wait(lambda r: len(r["confirmed"]) == 7)
         result["groupRestored"] = True
+        for key in ("E", "F"):
+            detached_twins(client, fixture, key)
+        fixture.simulate_attachment("F", fixture.clones["E"])
+        client.wait(lambda r: r["phase"] == "choice" and not r["targets"] and not r["confirmed"])
+        fixture.simulate_attachment("F", fixture.clones["F"])
+        detached_twins(client, fixture, "F")
+        result["sameNameDetachedRestored"] = True
     finally:
         client.finish()
     return result
