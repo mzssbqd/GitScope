@@ -1,16 +1,38 @@
 import SwiftUI
 
+/// Every row uses the same column positions, even when long branch names compete
+/// with dates and author names. Reserve the text column before laying out labels.
+struct HistoryColumns {
+    static let visibleLanes = 8
+    let spacing: CGFloat
+    let graphWidth: CGFloat
+    let separateRefs: Bool
+    let shortDate: Bool
+    let available: CGFloat
+
+    init(width: CGFloat, lanes: Int, size: ReadingSize) {
+        let scale = size.title / 16
+        let gaps = CGFloat(max(0, min(lanes - 1, Self.visibleLanes)))
+        // Row margins, two gaps, chevron and the graph's inset on each side.
+        let room = max(0, width - 70 - 30)
+        spacing = max(16 * scale, min(21 * scale, floor((room - 322 * scale) / max(1, gaps))))
+        graphWidth = 30 + spacing * gaps
+        available = max(0, room - spacing * gaps)
+        separateRefs = available < 505 * scale
+        shortDate = available < 405 * scale
+    }
+}
+
 struct CommitGraphCell: View {
     let row: CommitGraphRow
     var isHead = false
     var expanded = false
-    var scale: CGFloat = 1
+    let scale: CGFloat
+    let columns: HistoryColumns
 
     // The extra slot shows a clipped node or an ellipsis. Hidden branches
     // never share a vertical track, which would imply a false ancestry.
-    static let visibleLanes = 8
-    private var limit: Int { Self.visibleLanes }
-    private var width: CGFloat { 30 + spacing * CGFloat(min(row.batchWidth - 1, limit)) }
+    private var limit: Int { HistoryColumns.visibleLanes }
     private var merge: Bool { row.commit.parents.count > 1 }
     private var overflow: Bool { max(row.laneCount, row.incomingCount) > limit }
 
@@ -75,7 +97,7 @@ struct CommitGraphCell: View {
                 }
             }
         }
-        .frame(width: width)
+        .frame(width: columns.graphWidth)
         .accessibilityLabel(Text(details))
         .help(details)
     }
@@ -91,8 +113,7 @@ struct CommitGraphCell: View {
         return label
     }
 
-    private var spacing: CGFloat { 21 * scale }
-    private func x(_ lane: Int) -> CGFloat { 15 + spacing * CGFloat(min(lane, limit)) }
+    private func x(_ lane: Int) -> CGFloat { 15 + columns.spacing * CGFloat(min(lane, limit)) }
 
     private static let colors: [Color] = [
         Color(nsColor: .scope(0x4166d4, 0x8ba8ff)), Ink.teal, Ink.violet, Ink.gold,

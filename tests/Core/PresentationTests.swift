@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import ServiceManagement
 
 @MainActor private final class LoginStub: LoginService {
@@ -83,6 +84,59 @@ final class PresentationTests: XCTestCase {
         XCTAssertTrue(graph.rows.isEmpty)
         XCTAssertTrue(graph.query.isEmpty)
         XCTAssertNil(graph.selected)
+    }
+
+    func testDenseHistoryReservesSpaceForLabelsAndAlignsEveryRow() {
+        for size in ReadingSize.allCases {
+            for width in stride(from: 550.0, through: 1250.0, by: 10.0) {
+                for lanes in [1, 2, 5, 8, 9, 10, 128] {
+                    let columns = HistoryColumns(width: width, lanes: lanes, size: size)
+                    XCTAssertGreaterThanOrEqual(columns.spacing, size.title)
+                    XCTAssertGreaterThanOrEqual(columns.available, 280)
+                    XCTAssertEqual(columns.graphWidth + columns.available + 70, width, accuracy: 0.01)
+                    let overflow = HistoryColumns(width: width, lanes: min(9, lanes), size: size)
+                    XCTAssertEqual(columns.graphWidth, overflow.graphWidth)
+                }
+            }
+        }
+        let dense = HistoryColumns(width: 560, lanes: 10, size: .largest)
+        XCTAssertTrue(dense.separateRefs && dense.shortDate)
+        let simple = HistoryColumns(width: 768, lanes: 2, size: .normal)
+        XCTAssertFalse(simple.separateRefs || simple.shortDate)
+    }
+
+    @MainActor
+    func testHistoryContrastIncludesSearchHighlightsAndTintedRefBadges() throws {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            var samples: [[CGFloat]] = []
+            try XCTUnwrap(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
+                for color in [Ink.paper, Ink.inset, Ink.selected, Ink.main, Ink.muted, Ink.blue,
+                              Ink.teal, Ink.gold, Ink.violet, Ink.focus] {
+                    guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { continue }
+                    samples.append([rgb.redComponent, rgb.greenComponent, rgb.blueComponent])
+                }
+            }
+            guard samples.count == 10 else { return XCTFail("Expected all theme colors in sRGB") }
+            let paper = samples[0], gold = samples[7]
+            XCTAssertEqual(paper[0] > 0.5, appearance == .aqua)
+            func overlay(_ fg: [CGFloat], _ bg: [CGFloat], alpha: CGFloat) -> [CGFloat] {
+                zip(fg, bg).map { $0 * alpha + $1 * (1 - alpha) }
+            }
+            func luminance(_ rgb: [CGFloat]) -> CGFloat {
+                let linear = rgb.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+                return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+            }
+            func check(_ text: [CGFloat], over background: [CGFloat]) {
+                let a = luminance(text), b = luminance(background)
+                XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5,
+                                            "\(appearance) text \(text) on \(background)")
+            }
+            for bg in [paper, samples[1], samples[2], overlay(gold, paper, alpha: 0.13)] {
+                for text in samples[3...8] { check(text, over: bg) }
+                for ref in samples[6...8] { check(ref, over: overlay(ref, bg, alpha: 0.1)) }
+            }
+            check([1, 1, 1], over: samples[9])
+        }
     }
 
     @MainActor

@@ -133,7 +133,8 @@ struct HistoryView: View {
                 VStack(spacing: 0) {
                     toolbar
                     Hairline()
-                    graph
+                    graph(columns: HistoryColumns(width: size.size.width, lanes: reader.rows.first?.batchWidth ?? 1,
+                                                  size: preferences.readingSize))
                 }.island()
                 if let commit = reader.selected {
                     CommitInspector(commit: commit, reader: reader, size: preferences.readingSize)
@@ -180,13 +181,13 @@ struct HistoryView: View {
         }.padding(.horizontal, 19).frame(height: 57)
     }
 
-    private var graph: some View {
+    private func graph(columns: HistoryColumns) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(reader.rows) { row in
                         let isSelected = reader.selected?.hash == row.id
-                        CommitRow(row: row, size: preferences.readingSize, head: row.id == snapshot.head,
+                        CommitRow(row: row, size: preferences.readingSize, columns: columns, head: row.id == snapshot.head,
                                   selected: isSelected, matched: row.id == reader.cursor) {
                             reader.select(isSelected ? nil : row.commit)
                         }.id(row.id)
@@ -214,6 +215,7 @@ struct HistoryView: View {
 private struct CommitRow: View {
     let row: CommitGraphRow
     let size: ReadingSize
+    let columns: HistoryColumns
     let head: Bool
     let selected: Bool
     let matched: Bool
@@ -227,52 +229,95 @@ private struct CommitRow: View {
         if selected { return Ink.selected }
         return hovered ? Ink.inset : .clear
     }
+    private var stacked: Bool {
+        columns.separateRefs && (head || !commit.refs.isEmpty || commit.parents.count != 1)
+    }
+
+    private var title: some View {
+        Text(subject).font(.system(size: size.title, weight: .semibold))
+            .foregroundStyle(Ink.main).lineLimit(1).truncationMode(.tail)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).help(subject)
+    }
+
+    @ViewBuilder private var headBadge: some View {
+        if head {
+            Text("HEAD").font(.system(size: size.meta - 1, weight: .bold, design: .rounded))
+                .foregroundStyle(.white).padding(.horizontal, 8).frame(height: size.meta + 9)
+                .background(Ink.focus, in: Capsule()).fixedSize()
+        }
+    }
+
+    @ViewBuilder private var references: some View {
+        if let ref = commit.refs.first {
+            ReferenceLabel(ref: ref, meta: size.meta)
+                .frame(maxWidth: stacked ? nil : min(214, columns.available * 0.34), alignment: .trailing)
+                .layoutPriority(stacked ? 0 : 1)
+                .help(commit.refs.joined(separator: "\n"))
+            if commit.refs.count > 1 {
+                Text("+\(commit.refs.count - 1)")
+                    .font(.system(size: size.meta, weight: .medium)).foregroundStyle(Ink.blue).fixedSize()
+                    .help(commit.refs.joined(separator: "\n"))
+            }
+        }
+    }
+
+    @ViewBuilder private var relation: some View {
+        if commit.parents.count > 1 {
+            Label("合并", systemImage: "arrow.triangle.merge").foregroundStyle(Ink.teal)
+                .fontWeight(.medium).fixedSize()
+        } else if commit.parents.isEmpty {
+            Text("根提交").foregroundStyle(Ink.violet).fixedSize()
+        }
+    }
+
+    private var metadata: some View {
+        HStack(spacing: 10) {
+            Button { SystemAction.copy(commit.hash) } label: {
+                Text(commit.shortHash).font(.system(size: size.meta, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Ink.blue)
+            }.buttonStyle(.plain).fixedSize().help("复制完整哈希 · " + commit.hash)
+            Text(commit.author.singleLine).lineLimit(1).help(commit.author)
+            if !stacked { relation }
+            Spacer(minLength: 0)
+            Group {
+                if columns.shortDate {
+                    Text(commit.date, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+                } else {
+                    Text(commit.date, format: .dateTime.year().month().day().hour().minute())
+                }
+            }.monospacedDigit().lineLimit(1).fixedSize()
+                .help(Text(commit.date, format: .dateTime.year().month().day().hour().minute().second()))
+        }.font(.system(size: size.meta)).foregroundStyle(Ink.muted)
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            CommitGraphCell(row: row, isHead: head, expanded: selected, scale: size.title / 16)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    if head {
-                        Text("HEAD").font(.system(size: size.meta - 1, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white).padding(.horizontal, 8).frame(height: size.meta + 9)
-                            .background(Ink.focus, in: Capsule()).fixedSize()
-                    }
-                    Text(subject).font(.system(size: size.title, weight: .semibold))
-                        .foregroundStyle(Ink.main).lineLimit(1).truncationMode(.tail)
-                        .layoutPriority(1).help(subject)
-                    Spacer(minLength: 0)
-                    if let ref = commit.refs.first {
-                        ReferenceLabel(ref: ref, meta: size.meta).frame(maxWidth: 180, alignment: .trailing)
-                            .help(commit.refs.joined(separator: "\n"))
-                        if commit.refs.count > 1 {
-                            Text("+\(commit.refs.count - 1)").font(Ink.caption).foregroundStyle(Ink.blue)
-                                .help(commit.refs.joined(separator: "\n"))
-                        }
+        HStack(spacing: 12) {
+            CommitGraphCell(row: row, isHead: head, expanded: selected, scale: size.title / 16, columns: columns)
+            VStack(alignment: .leading, spacing: stacked ? 6 : 8) {
+                if stacked {
+                    title
+                    HStack(spacing: 7) {
+                        headBadge
+                        references
+                        relation
+                        Spacer(minLength: 0)
+                    }.font(.system(size: size.meta))
+                } else {
+                    HStack(spacing: 8) {
+                        headBadge
+                        title
+                        references
                     }
                 }
-                HStack(spacing: 13) {
-                    Button { SystemAction.copy(commit.hash) } label: {
-                        Text(commit.shortHash).font(.system(size: size.meta, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Ink.blue)
-                    }.buttonStyle(.plain).fixedSize().help("复制完整哈希 · " + commit.hash)
-                    Text(commit.author.singleLine).lineLimit(1).help(commit.author)
-                    if commit.parents.count > 1 {
-                        Label("合并", systemImage: "arrow.triangle.merge").foregroundStyle(Ink.teal)
-                            .fontWeight(.medium).fixedSize()
-                    } else if commit.parents.isEmpty {
-                        Text("根提交").foregroundStyle(Ink.violet).fixedSize()
-                    }
-                    Spacer(minLength: 0)
-                    Text(commit.date, format: .dateTime.year().month().day().hour().minute())
-                        .monospacedDigit().lineLimit(1).fixedSize()
-                }.font(.system(size: size.meta)).foregroundStyle(Ink.muted)
+                metadata
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .overlay(alignment: .bottom) { Hairline() }
             Image(systemName: selected ? "chevron.down" : "chevron.right")
                 .foregroundStyle(selected ? Ink.blue : Ink.subtle).font(.system(size: 12, weight: .semibold))
+                .frame(width: 12)
         }
-        .padding(.horizontal, 17).frame(height: size.line)
+        .padding(.horizontal, 17).frame(height: size.line + (stacked ? size.meta + 8 : 0))
         .background(color).contentShape(Rectangle()).onTapGesture(perform: open)
         .onHover { hovered = $0 }.accessibilityElement(children: .contain)
         .accessibilityAction(named: selected ? "收起详情" : "查看提交详情", open)
@@ -311,7 +356,7 @@ private struct CommitInspector: View {
             HStack(spacing: 10) {
                 Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.blue).font(.title3)
                 Text("提交详情").font(.system(size: size.title, weight: .semibold))
-                HashButton(commit: commit)
+                HashButton(commit: commit, pointSize: size.meta)
                 Spacer(minLength: 0)
                 if let details = reader.details {
                     Text("\(details.files.count) 个文件").font(.system(size: size.meta, weight: .medium))

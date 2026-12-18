@@ -28,7 +28,7 @@ enum Ink {
     static let blue = Color(nsColor: .scope(0x305ac9, 0x94b4ff))
     static let focus = Color(nsColor: .scope(0x4168d7, 0x385ec3))
     static let selected = Color(nsColor: .scope(0xeaf0ff, 0x263959))
-    static let teal = Color(nsColor: .scope(0x007457, 0x5cdebb))
+    static let teal = Color(nsColor: .scope(0x00664c, 0x5cdebb))
     static let gold = Color(nsColor: .scope(0x994a02, 0xffbb70))
     static let red = Color(nsColor: .scope(0xbf2d46, 0xff91a7))
     static let violet = Color(nsColor: .scope(0x7941ba, 0xc9a2ff))

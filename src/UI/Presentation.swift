@@ -261,6 +261,7 @@ struct UpstreamLine: View {
 
 struct HashButton: View {
     let commit: Commit
+    var pointSize: CGFloat = 12.5
     @State private var copied = false
     var body: some View {
         Button {
@@ -268,7 +269,7 @@ struct HashButton: View {
             copied = true
         } label: {
             Text(copied ? "已复制" : commit.shortHash)
-                .font(Ink.mono.weight(.semibold))
+                .font(.system(size: pointSize, weight: .semibold, design: .monospaced))
                 .foregroundStyle(copied ? Ink.teal : Ink.blue)
         }.buttonStyle(.plain)
         .help("复制完整哈希 · " + commit.hash)
