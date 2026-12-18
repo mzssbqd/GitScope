@@ -9,6 +9,7 @@ struct DesktopReading: Sendable {
 
 protocol DesktopReadingSource: Sendable {
     func sample(force: Bool, verifyTitle: Bool) async -> DesktopReading
+    func workingSessions(in tree: Worktree, anchor: LocalSession, bindings: [SessionBinding]) async throws -> Int
 }
 
 actor DesktopReader: DesktopReadingSource {
@@ -20,6 +21,10 @@ actor DesktopReader: DesktopReadingSource {
     init(home: URL, windowOverride: WindowEvidence? = nil) {
         metadata = CodexAdapter(home: home)
         self.windowOverride = windowOverride
+    }
+
+    func workingSessions(in tree: Worktree, anchor: LocalSession, bindings: [SessionBinding]) async throws -> Int {
+        try await metadata.workingSessions(in: tree, anchor: anchor, bindings: bindings)
     }
 
     func sample(force: Bool, verifyTitle: Bool) async -> DesktopReading {

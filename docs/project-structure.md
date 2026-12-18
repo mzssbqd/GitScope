@@ -17,6 +17,7 @@ GitScope/
 │   │   └── BundleCheck.swift     解压成品的非激活隔离验收入口
 │   ├── Core/Models.swift         会话、工作树、绑定、状态、提交和解析结果
 │   ├── Codex/                    只读 SQLite 适配器、所有者范围及窗口证据
+│   │   └── WorktreeActivity.swift 按任务状态、近期事件及实际工作树核对并行会话
 │   ├── Workspace/                工作树归属、移交判断及有界目录扫描
 │   ├── Git/                      系统 Git 进程、输出解析与只读查询
 │   ├── Refresh/                  会话采样、刷新调度、FSEvents 及离开摘要
@@ -45,7 +46,7 @@ GitScope/
 ## 运行链路
 
 1. `Entry` 启动 `AppDelegate`，后者创建 `NSStatusItem`、`NSPopover` 和主线程上的 `ScopeModel`。菜单栏由 `isVisible` 控制，Dock 由 `setActivationPolicy` 切换。手动打开会进入主窗口，登录或 `--background` 启动保持后台。关闭主窗口立即释放历史数据，窗口和弹窗视图保留两秒以复用。常规启动只使用本机用户的数据路径。
-2. `DesktopReader` 组合 `CodexWindow` 与 `CodexAdapter`。在单个只读连接上比较各库的 `data_version`，必要时重读。全局路由和线程元数据必须在一次稳定的版本区间内匹配。
+2. `DesktopReader` 组合 `CodexWindow` 与 `CodexAdapter`。在单个只读连接上比较各库的 `data_version`，必要时重读。全局路由和线程元数据必须在一次稳定的版本区间内匹配。单仓弹窗可见时，`WorktreeActivity` 另外核对最多 64 条符合路径和账户条件的候选会话。逐条查询最新任务，只统计仍在执行且 90 秒内有活动的独立会话。并行计数只保存在内存中，关窗或切换选择时清除。活动库不可用时不影响路由识别。
 3. `WorkspaceResolver` 根据会话、手选绑定、路径证据和 Git 身份输出选择、待选列表或错误。主工作树和独立工作树按根目录、专用与公共 Git 目录及文件系统身份区分。历史观察不能代替显式绑定。
 4. `RefreshCoordinator` 合并工作树读取，限制并发并优先处理当前选择。`GitProcess` 统一约束所有 Git 子进程。`RequestLedger` 在返回主线程时再次匹配选择序号、目标和请求号。文件事件在后台按路径合并，共用引用的工作树一起失效。
 5. `PopoverView` 只使用当前选择已核验的快照。点击改动路径或提交标题时，`AppDelegate.openPreview` 按工作树、原始路径字节或完整哈希再次核对目标。`OverviewView` 的 `BrowserState` 自动跟随单个已确认目标，手动浏览其他仓库时保持查看位置。收起仓库列表后，`ScopeRefresh` 不再刷新整个项目列表。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryReader` 固定当前 HEAD 或一组本地分支起点，每次读取 60 条提交。搜索保留图的父子连线，提交详情按需加载。

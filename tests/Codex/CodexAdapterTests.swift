@@ -331,3 +331,189 @@ final class CodexAdapterTests: XCTestCase {
         XCTAssertFalse(CodexWindow.isMainWindow(layer: 0, alpha: 1, width: 700, height: 150))
     }
 }
+
+extension CodexAdapterTests {
+    private static let clock: Int64 = 1_800_000_000
+
+    /// Deliberately no item_json, payload, title, error body, or rollout file.
+    private func activityFixture() throws -> (Worktree, FixtureStore) {
+        let folder = home.appendingPathComponent("Project")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent(".git"),
+                                                withIntermediateDirectories: true)
+        let root = try XCTUnwrap(WorkspaceScope.canonical(folder.path))
+        let tree = Worktree(root: root, gitDir: root + "/.git", commonDir: root + "/.git")
+        try threads.execute("""
+            ALTER TABLE threads ADD COLUMN source TEXT DEFAULT 'vscode';
+            ALTER TABLE threads ADD COLUMN creator_account_id TEXT DEFAULT 'account';
+            ALTER TABLE threads ADD COLUMN creator_user_id TEXT DEFAULT 'user';
+            ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT;
+            ALTER TABLE threads ADD COLUMN updated_at INTEGER DEFAULT 1;
+            CREATE TABLE thread_spawn_edges(child_thread_id TEXT);
+            DELETE FROM thread_attachments;
+            UPDATE threads SET cwd='\(root)';
+            """)
+        let history = try FixtureStore(home.appendingPathComponent("thread_history_1.sqlite"))
+        try history.execute("""
+            CREATE TABLE thread_turns(thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, status TEXT,
+                started_at INTEGER, completed_at INTEGER, rollout_end_ordinal INTEGER, PRIMARY KEY(thread_id,turn_id));
+            CREATE UNIQUE INDEX turns_page ON thread_turns(thread_id,rollout_ordinal);
+            CREATE TABLE thread_items(thread_id TEXT, turn_id TEXT, updated_at_ordinal INTEGER,
+                created_at_ms INTEGER, started_at_ms INTEGER, completed_at_ms INTEGER);
+            INSERT INTO thread_turns VALUES ('\(first)','a',1,'inProgress',\(Self.clock),NULL,NULL);
+            INSERT INTO thread_turns VALUES ('\(second)','b',1,'inProgress',\(Self.clock),NULL,NULL);
+            """)
+        return (tree, history)
+    }
+
+    private func checkActivity(_ expected: Bool, in tree: Worktree, offset: Int64 = 0,
+                               bindings: [SessionBinding] = [], line: UInt = #line) async throws {
+        let session = try await local()
+        let now = Date(timeIntervalSince1970: Double(Self.clock + offset))
+        let value = try await adapter.workingSessions(in: tree, anchor: session, bindings: bindings, now: now)
+        XCTAssertEqual(value >= 2, expected, line: line)
+    }
+
+    func testOnlyLatestUnfinishedTurnCountsAndStateIsReadOnly() async throws {
+        let (tree, history) = try activityFixture()
+        let initial = try Data(contentsOf: history.url)
+        try await checkActivity(true, in: tree)
+        XCTAssertEqual(try Data(contentsOf: history.url), initial)
+        for state in ["completed", "interrupted", "failed", "queued", "other"] {
+            try history.execute("UPDATE thread_turns SET status='\(state)' WHERE thread_id='\(second)'")
+            try await checkActivity(false, in: tree)
+        }
+        try history.execute("UPDATE thread_turns SET status='inProgress',completed_at=\(Self.clock) WHERE turn_id='b'")
+        try await checkActivity(false, in: tree)
+        try history.execute("UPDATE thread_turns SET completed_at=NULL,rollout_end_ordinal=3 WHERE turn_id='b'")
+        try await checkActivity(false, in: tree)
+        try history.execute("""
+            UPDATE thread_turns SET rollout_end_ordinal=NULL;
+            INSERT INTO thread_turns VALUES ('\(second)','b2',5,'completed',\(Self.clock),\(Self.clock),6);
+            """)
+        try await checkActivity(false, in: tree)
+        try history.execute("UPDATE thread_turns SET status='inProgress',completed_at=NULL,rollout_end_ordinal=NULL")
+        try await checkActivity(true, in: tree)
+        try history.execute("UPDATE thread_turns SET status='completed' WHERE turn_id='a'")
+        try await checkActivity(false, in: tree) // two rows for the same session are not two sessions
+    }
+
+    func testOrphanedTurnsExpireAndOnlyTheirOwnNewEventsReviveThem() async throws {
+        let (tree, history) = try activityFixture()
+        try await checkActivity(true, in: tree, offset: 89)
+        try await checkActivity(false, in: tree, offset: 91)
+        let recent = (Self.clock + 3_600) * 1_000
+        try history.execute("""
+            INSERT INTO thread_items VALUES('\(first)','a',1,\(recent),NULL,NULL);
+            INSERT INTO thread_items VALUES('\(second)','old',1,\(recent),NULL,NULL);
+            """)
+        try await checkActivity(false, in: tree, offset: 3_600)
+        try history.execute("INSERT INTO thread_items VALUES('\(second)','b',1,NULL,NULL,\(recent))")
+        try await checkActivity(true, in: tree, offset: 3_600)
+        try await checkActivity(false, in: tree, offset: 3_691)
+        try await checkActivity(false, in: tree, offset: -1)
+        try history.execute("UPDATE thread_turns SET started_at=NULL WHERE turn_id='b'")
+        try await checkActivity(false, in: tree, offset: 3_600)
+    }
+
+    func testExcludeArchivedForeignAndChildThreads() async throws {
+        let (tree, history) = try activityFixture()
+        defer { history.close() }
+        for change in ["archived=1", "source='unknown'", "attached_thread_parent_id='parent'",
+                       "creator_account_id='another'", "creator_user_id='another'", "creator_user_id=NULL"] {
+            try threads.execute("UPDATE threads SET \(change) WHERE id='\(second)'")
+            try await checkActivity(false, in: tree)
+            try threads.execute("""
+                UPDATE threads SET archived=0, source='vscode', attached_thread_parent_id=NULL,
+                    creator_account_id='account', creator_user_id='user';
+                """)
+        }
+        try threads.execute("INSERT INTO thread_spawn_edges VALUES('\(second)')")
+        try await checkActivity(false, in: tree)
+        try threads.execute("DELETE FROM thread_spawn_edges")
+        try await checkActivity(true, in: tree)
+    }
+
+    func testActivityUsesExactTreeAndRejectsAmbiguousAttachmentsAndNestedProjects() async throws {
+        let (tree, history) = try activityFixture()
+        defer { history.close() }
+        let subdir = tree.root + "/Sources"
+        try FileManager.default.createDirectory(atPath: subdir, withIntermediateDirectories: false)
+        try threads.execute("UPDATE threads SET cwd='\(subdir)' WHERE id='\(second)'")
+        try await checkActivity(true, in: tree)
+        try FileManager.default.createDirectory(atPath: subdir + "/.git", withIntermediateDirectories: false)
+        try await checkActivity(false, in: tree)
+        try threads.execute("UPDATE threads SET cwd='\(tree.root)-other' WHERE id='\(second)'")
+        try await checkActivity(false, in: tree)
+        try threads.execute("""
+            UPDATE threads SET cwd='\(tree.root)' WHERE id='\(second)';
+            INSERT INTO thread_attachments VALUES('\(second)','worktree','{"root":"\(subdir)"}');
+            """)
+        try await checkActivity(false, in: tree)
+        try threads.execute("DELETE FROM thread_attachments")
+        let anchor = try await local()
+        let other = Worktree(root: subdir, gitDir: subdir + "/.git", commonDir: tree.commonDir)
+        try await checkActivity(false, in: tree, bindings: [SessionBinding(session: anchor, trees: [other])])
+        try await checkActivity(false, in: tree, bindings: [SessionBinding(session: anchor, trees: [tree, other])])
+        try await checkActivity(true, in: tree, bindings: [SessionBinding(session: anchor, trees: [tree])])
+    }
+
+    func testUnavailableHistoryAndChangedRouteCannotPublishOldActivity() async throws {
+        let (tree, history) = try activityFixture()
+        let old = try await local()
+        try await checkActivity(true, in: tree)
+        try setRoute("\"/local/\(second)\"")
+        do {
+            _ = try await adapter.workingSessions(in: tree, anchor: old, bindings: [])
+            XCTFail("切走后不能再发布旧目标的提醒")
+        } catch { XCTAssertEqual(error as? CodexReadError, .transitioning) }
+        let current = try await local()
+        try history.execute("DROP TABLE thread_items")
+        do {
+            _ = try await adapter.workingSessions(in: tree, anchor: current, bindings: [])
+            XCTFail("字段不兼容时不能推断并行状态")
+        } catch { XCTAssertEqual(error as? CodexReadError, .incompatible) }
+        let unchanged = try await local()
+        XCTAssertEqual(current, unchanged)
+    }
+}
+
+extension CodexAdapterTests {
+    func testHistoryLockAndUnknownVersionHideOnlyTheWarning() async throws {
+        let (tree, history) = try activityFixture()
+        let anchor = try await local()
+        try history.execute("BEGIN EXCLUSIVE")
+        do {
+            _ = try await adapter.workingSessions(in: tree, anchor: anchor, bindings: [])
+            XCTFail("历史库忙时不能沿用旧结果")
+        } catch { XCTAssertEqual(error as? CodexReadError, .busy) }
+        try history.execute("ROLLBACK")
+        try await checkActivity(true, in: tree)
+        let future = try FixtureStore(home.appendingPathComponent("thread_history_2.sqlite"))
+        defer { future.close() }
+        do {
+            _ = try await adapter.workingSessions(in: tree, anchor: anchor, bindings: [])
+            XCTFail("多版本并存时应停止判断并行状态")
+        } catch { XCTAssertEqual(error as? CodexReadError, .incompatible) }
+        let stillLocal = try await local()
+        XCTAssertEqual(stillLocal, anchor)
+    }
+
+    func testConcurrentCountMatchesActiveCheckoutsNotTheDisplayedSession() async throws {
+        let (tree, history) = try activityFixture()
+        let third = UUID().uuidString.lowercased()
+        try threads.execute("INSERT INTO threads(id,cwd,archived) VALUES('\(third)','\(tree.root)',0)")
+        try history.execute("INSERT INTO thread_turns VALUES('\(third)','c',1,'inProgress',\(Self.clock),NULL,NULL)")
+        let anchor = try await local()
+        let now = Date(timeIntervalSince1970: Double(Self.clock))
+        let three = try await adapter.workingSessions(in: tree, anchor: anchor, bindings: [], now: now)
+        XCTAssertEqual(three, 3)
+        try history.execute("UPDATE thread_turns SET status='completed' WHERE thread_id='\(first)'")
+        let two = try await adapter.workingSessions(in: tree, anchor: anchor, bindings: [], now: now)
+        XCTAssertEqual(two, 2)
+        try threads.execute("""
+            INSERT INTO thread_attachments VALUES('\(second)','worktree',
+                '{"root":"\(tree.root)","workspaceRoot":"\(tree.root)/deleted"}');
+            """)
+        try await checkActivity(false, in: tree)
+    }
+}

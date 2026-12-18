@@ -4,7 +4,7 @@ import Foundation
 import SQLite3
 
 /// Only a route belonging to the sole known desktop owner can select a thread.
-/// No conversation content, thread title, rollout files or agent activity are consulted.
+/// Turn activity is queried separately for the menu. It never changes the selected route.
 actor CodexAdapter {
     private let home: URL
     private var directory: DirectoryStamp?
@@ -87,6 +87,22 @@ actor CodexAdapter {
         guard reading.uniqueName == true else { return .uncertain("存在同名会话，请手动确认工作树。") }
         guard window.count == 1 else { return .uncertain("无法确认 Codex 主窗口数量，请手动选择工作树。") }
         return SessionObservation(signal: reading.signal, verified: true, reason: "本地路由与唯一窗口标题一致")
+    }
+
+    /// A missing or stale activity source must not disturb ordinary route tracking.
+    func workingSessions(in tree: Worktree, anchor: LocalSession, bindings: [SessionBinding],
+                         now: Date = Date()) throws -> Int {
+        guard let pair = connections, let cache, case .local(let current) = cache.signal,
+              current == anchor, try pair.versions() == cache.versions else {
+            throw CodexReadError.transitioning
+        }
+        let count = try WorktreeActivity.count(home: home, threads: pair.threads, anchor: anchor,
+                                               tree: tree, bindings: bindings, now: now)
+        guard try pair.versions() == cache.versions,
+              try DatabaseIdentity(url: pair.threadURL) == pair.threads.identity,
+              try DatabaseIdentity(url: home.appendingPathComponent(".codex-global-state.sqlite")) == pair.global.identity
+        else { throw CodexReadError.transitioning }
+        return count
     }
 
     private func readMetadata(force: Bool, checkName: Bool) throws -> Reading {
@@ -242,7 +258,7 @@ actor CodexAdapter {
         path.hasPrefix("/") && !path.hasPrefix("//")
     }
 
-    private static func attachments(in db: MetadataDatabase, id: String) throws -> [TreeAttachment] {
+    static func attachments(in db: MetadataDatabase, id: String) throws -> [TreeAttachment] {
         let values = try db.rows("""
             SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.root') END,
                    CASE WHEN json_valid(payload) THEN json_extract(payload, '$.workspaceRoot') END

@@ -132,7 +132,9 @@ struct PopoverView: View {
     }
 
     private func identity(_ tree: Worktree, snapshot: GitSnapshot?) -> some View {
-        let shared = model.focus.session.map { model.library.shared(tree, by: $0.key) } == true
+        let concurrent = snapshot == nil ? nil : model.concurrentSessionCount
+        let label = concurrent.map { "\($0) 个会话同时工作" } ?? tree.kind
+        let hint = concurrent.map { "检测到 \($0) 个正在执行任务的会话共用此工作树，请留意同时修改同一文件的风险。\n" } ?? ""
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Button { actions.overview(tree, .changes) } label: {
@@ -142,9 +144,9 @@ struct PopoverView: View {
                     .contextMenu { Button("复制完整路径") { SystemAction.copy(tree.root) } }
                 if !tree.isBare {
                     Button { actions.overview(tree, .worktrees) } label: {
-                        Text(shared ? "共用工作树" : tree.kind)
-                            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(shared ? Ink.gold : Ink.muted)
-                    }.buttonStyle(.plain).fixedSize().help("查看工作树\n" + tree.root)
+                        Text(label)
+                            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(concurrent != nil ? Ink.gold : Ink.muted)
+                    }.buttonStyle(.plain).fixedSize().help(hint + "查看工作树\n" + tree.root)
                 }
                 Spacer(minLength: 0)
                 if model.loading.contains(tree) { ProgressView().controlSize(.mini) }

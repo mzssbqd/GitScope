@@ -273,6 +273,7 @@ final class BundleCheck {
                 output["statusWidth"] = app.item.button?.bounds.width ?? 0
                 output["dockActive"] = NSApp.activationPolicy() == .regular
                 output["pinned"] = model.library.pinned != nil
+                output["concurrentSessions"] = model.concurrentSessionCount ?? 0
                 output["browsing"] = model.browsing?.name ?? ""
                 output["manual"] = app.browser.inspectingManually(model)
                 output["sidebar"] = model.showingSidebar

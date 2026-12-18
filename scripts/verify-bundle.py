@@ -495,6 +495,86 @@ def recreate_windows(executable, fixture, rounds):
         client.finish()
 
 
+def concurrent_sessions(client, fixture, destination):
+    """A shared visit, two live turns, then completion without a route or file change."""
+    db = fixture.thread_db
+    db.executescript("""
+        ALTER TABLE threads ADD COLUMN source TEXT DEFAULT 'vscode';
+        ALTER TABLE threads ADD COLUMN creator_account_id TEXT DEFAULT 'account';
+        ALTER TABLE threads ADD COLUMN creator_user_id TEXT DEFAULT 'user';
+        ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT;
+        ALTER TABLE threads ADD COLUMN updated_at INTEGER DEFAULT 1;
+        CREATE TABLE thread_spawn_edges(child_thread_id TEXT);
+    """)
+    other = str(uuid.uuid4())
+    fixture.ids["other"] = other
+    db.execute("INSERT INTO threads(id,cwd,name,archived) VALUES(?,?,?,0)",
+               (other, str(fixture.a), "另一个会话"))
+    db.commit()
+    fixture.select("other")
+    client.wait(lambda r: r["session"] == other and r["confirmed"] == ["Aurora"])
+    fixture.select("A")
+    client.wait(lambda r: r["session"] == fixture.ids["A"] and r["confirmed"] == ["Aurora"])
+    history = sqlite3.connect(str(fixture.meta / "thread_history_1.sqlite"))
+    try:
+        history.executescript("""
+            CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,rollout_ordinal INTEGER,status TEXT,
+                started_at INTEGER,completed_at INTEGER,rollout_end_ordinal INTEGER,PRIMARY KEY(thread_id,turn_id));
+            CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,updated_at_ordinal INTEGER,
+                created_at_ms INTEGER,started_at_ms INTEGER,completed_at_ms INTEGER);
+        """)
+        now = int(time.time())
+        history.executemany("INSERT INTO thread_turns VALUES(?,?,1,?,?,?,?)",
+                            [(fixture.ids["A"], "a", "inProgress", now, None, None),
+                             (other, "b", "completed", now - 5, now, 2)])
+        history.commit()
+        shown = client.query("show-popover")
+        assert shown["shown"] and shown["transparent"]
+        results = []
+
+        def check(expected, name=None):
+            row = client.wait(lambda r: r["concurrentSessions"] == expected and "panelHeight" in r)
+            assert row["confirmed"] == ["Aurora"] and row["session"] == fixture.ids["A"]
+            results.append(expected)
+            if name:
+                time.sleep(.12)
+                capture(client, destination, name)
+
+        def update(sql, values=()):
+            before = time.monotonic()
+            history.execute(sql, values)
+            history.commit()
+            return before
+
+        time.sleep(.65)
+        check(0, "single")
+        start = update("INSERT INTO thread_turns VALUES(?, 'b2', 3, 'inProgress', ?, NULL, NULL)", (other, now))
+        check(2)
+        appeared = round((time.monotonic() - start) * 1000, 2)
+        time.sleep(.18)
+        capture(client, destination, "concurrent")
+        start = update("UPDATE thread_turns SET status='completed',completed_at=? WHERE turn_id='a'", (now,))
+        check(0)
+        cleared = round((time.monotonic() - start) * 1000, 2)
+        update("INSERT INTO thread_turns VALUES(?, 'a2', 4, 'inProgress', ?, NULL, NULL)",
+               (fixture.ids["A"], now - 3600))
+        time.sleep(.65)
+        check(0)
+        update("INSERT INTO thread_items VALUES(?, 'a2', 6, ?, NULL, NULL)",
+               (fixture.ids["A"], now * 1000))
+        check(2)
+        assert client.query("hide-popover")["closed"]
+        client.wait(lambda r: r["concurrentSessions"] == 0)
+        assert client.query("show-popover")["shown"]
+        check(2)
+        update("UPDATE thread_turns SET status='interrupted' WHERE turn_id='b2'")
+        check(0, "after-interruption")
+        assert client.query("hide-popover")["closed"]
+        return dict(warnings=results, appearedMs=appeared, clearedMs=cleared)
+    finally:
+        history.close()
+
+
 def exercise(executable, fixture, options):
     result = {}
     roots = (fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large, *fixture.clones.values())
@@ -864,6 +944,7 @@ def exercise(executable, fixture, options):
         fixture.simulate_attachment("F", fixture.clones["F"])
         detached_twins(client, fixture, "F")
         result["sameNameDetachedRestored"] = True
+        result["concurrency"] = concurrent_sessions(client, fixture, options.capture)
     finally:
         client.finish()
     return result

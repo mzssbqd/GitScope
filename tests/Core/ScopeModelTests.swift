@@ -4,6 +4,11 @@ private actor StubDesktop: DesktopReadingSource {
     var reading: DesktopReading
     init(_ initial: DesktopReading) { reading = initial }
     func sample(force: Bool, verifyTitle: Bool) async -> DesktopReading { reading }
+    var working = 0
+    func workingSessions(in tree: Worktree, anchor: LocalSession, bindings: [SessionBinding]) async throws -> Int {
+        working
+    }
+    func setWorking(_ count: Int) { working = count }
     func set(_ new: DesktopReading) { reading = new }
 }
 
@@ -57,6 +62,30 @@ final class ScopeModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("状态未在 2 秒内就绪", line: line)
+    }
+
+    func testConcurrentSessionWarningNeedsVisibleMenuAndClearsWhenActivityStops() async throws {
+        let (model, reader, a, b, first, _) = try fixture()
+        defer { model.stop() }
+        await reader.setWorking(2)
+        model.start()
+        try await ready { model.focusedSnapshot(first) != nil }
+        XCTAssertNil(model.concurrentSessionCount)
+        model.menuPresented = true
+        model.poll()
+        try await ready { model.concurrentSessionCount == 2 }
+        await reader.setWorking(1)
+        try await ready { model.concurrentSessionCount == nil }
+        await reader.setWorking(3)
+        try await ready { model.concurrentSessionCount == 3 }
+        model.menuPresented = false
+        XCTAssertNil(model.concurrentSessionCount)
+        model.menuPresented = true
+        model.poll()
+        try await ready { model.concurrentSessionCount == 3 }
+        model.accept(input(.local(b)))
+        XCTAssertNil(model.concurrentSessionCount)
+        XCTAssertNotNil(model.library.visit(for: a.key))
     }
 
     func testSlowTargetCannotReplaceForegroundAndBrowsingIsIndependent() async throws {
@@ -164,7 +193,8 @@ final class ScopeModelTests: XCTestCase {
         try await ready { model.focus.phase == .choice }
         model.bind([second], key: other.key)
         try await ready { model.focusedSnapshot(second) != nil }
-        XCTAssertTrue(model.library.shared(second, by: other.key))
+        XCTAssertNotNil(model.library.visit(for: parent.key))
+        XCTAssertNil(model.concurrentSessionCount)
         model.store.flush()
         let reopened = try model.store.load()
         XCTAssertEqual(reopened.binding(for: a.key)?.trees, [first,second])

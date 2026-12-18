@@ -353,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func popoverDidClose(_ notification: Notification) {
+        model.menuPresented = false
         menuPanel.reset()
         if model.inPicker && !browser.sessionPanel { model.closePicker() }
         releaseMenu?.cancel()
@@ -369,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             popover.contentSize = view.fittingSize
         }
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        model.menuPresented = popover.isShown
         if !verification { popover.contentViewController?.view.window?.makeKey() }
     }
 

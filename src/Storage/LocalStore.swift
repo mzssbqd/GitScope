@@ -52,9 +52,6 @@ struct Library: Codable, Equatable, Sendable {
 
     func binding(for key: SessionKey) -> SessionBinding? { bindings.first { $0.key == key } }
     func visit(for key: SessionKey) -> Visit? { visits.first { $0.selection.key == key } }
-    func shared(_ tree: Worktree, by key: SessionKey) -> Bool {
-        visits.contains { $0.selection.key != key && $0.selection.trees.contains(tree) }
-    }
 
     mutating func bind(_ session: LocalSession, to trees: [Worktree]) {
         clearBinding(session.key)

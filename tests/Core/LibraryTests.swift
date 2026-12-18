@@ -29,8 +29,8 @@ final class LibraryTests: XCTestCase {
                                    files: [FileChange(rawPath: Data("private-file".utf8), index: "M", working: ".")],
                                    stash: 0, commits: [])
         library.record(snapshot, session: a, selection: [tree])
-        XCTAssertTrue(library.shared(tree, by: b.key))
-        XCTAssertFalse(library.shared(tree, by: a.key))
+        XCTAssertNil(library.visit(for: b.key))
+        XCTAssertEqual(library.visit(for: a.key)?.heads, [HeadReference(snapshot)])
         store.save(library) { XCTFail($0) }
         store.flush()
         let loaded = try LocalStore(directory: store.file.deletingLastPathComponent()).load()

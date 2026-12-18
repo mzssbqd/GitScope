@@ -36,6 +36,11 @@ final class ScopeModel {
     var summaries: [Worktree: VisitSummary] = [:]
     var browsing: Worktree?
     var overviewVisible = false
+    var menuPresented = false {
+        didSet { if !menuPresented { concurrentSessionCount = nil } }
+    }
+    private(set) var concurrentSessionCount: Int?
+    @ObservationIgnored private var activityUnavailable = false
     var showingSidebar = false {
         didSet {
             guard overviewVisible, showingSidebar != oldValue else { return }
@@ -110,10 +115,14 @@ final class ScopeModel {
         loop = Task { [weak self] in
             var first = true
             while let self, !self.stopped, self.sampleVersion == version, !Task.isCancelled {
-                if library.pinned == nil || (first && refresh) {
+                if library.pinned == nil || menuPresented || (first && refresh) {
                     let input = await reader.sample(force: first, verifyTitle: preferences.verifyTitle)
                     guard sampleVersion == version, !Task.isCancelled else { return }
                     accept(input, revalidate: first && refresh)
+                    if menuPresented {
+                        await updateConcurrency(input)
+                        guard sampleVersion == version, !Task.isCancelled else { return }
+                    }
                 }
                 maintenance()
                 first = false
@@ -123,7 +132,42 @@ final class ScopeModel {
         }
     }
 
+    /// Only a visible, confirmed single checkout needs activity data. A change of
+    /// selection or a cancelled poll must invalidate all in-flight results.
+    private func updateConcurrency(_ input: DesktopReading) async {
+        guard input.window.running, case .local(let anchor) = input.observation.signal,
+              focus.session == anchor || focus.mode == .fixed, focus.phase == .ready, !inPicker,
+              focus.targets.count == 1, let tree = focus.targets.first, !tree.isBare,
+              focusedSnapshot(tree) != nil else {
+            concurrentSessionCount = nil
+            return
+        }
+        let generation = ledger.generation
+        let bindings = library.bindings
+        let started = ProcessInfo.processInfo.systemUptime
+        let count: Int?
+        do {
+            count = try await reader.workingSessions(in: tree, anchor: anchor, bindings: bindings)
+        } catch {
+            // Incompatible, busy or changing metadata cannot support a warning.
+            count = nil
+        }
+        guard !Task.isCancelled, menuPresented, ledger.generation == generation else { return }
+        guard !inPicker, bindings == library.bindings, focus.targets == [tree],
+              focusedSnapshot(tree) != nil else {
+            concurrentSessionCount = nil
+            return
+        }
+        if activityUnavailable != (count == nil) {
+            activityUnavailable = count == nil
+            log("并行任务", activityUnavailable ? "状态不可核对，已隐藏提醒" : "恢复核对",
+                (ProcessInfo.processInfo.systemUptime - started) * 1000)
+        }
+        concurrentSessionCount = count.flatMap { $0 >= 2 ? $0 : nil }
+    }
+
     private var pollDelay: Int {
+        if menuPresented, windowInfo?.running == true, library.pinned != nil || !lastForeground { return 900 }
         if library.pinned != nil || windowInfo?.frontmost != true { return 2400 }
         if transientCount > 0 { return min(2400, 160 * (1 << min(transientCount - 1, 4))) }
         return 400
@@ -226,6 +270,7 @@ final class ScopeModel {
     }
 
     func cancelSelection() {
+        concurrentSessionCount = nil
         ledger.nextSelection()
         resolving?.cancel()
         resolving = nil

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		001326C6542BE7F6060DE18B /* WorktreeActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D37A65051FFAC2D1DE4D11D /* WorktreeActivity.swift */; };
 		01ABF9EDBDE5A2A332E0E2C5 /* GitScope.icns in Resources */ = {isa = PBXBuildFile; fileRef = D8E065ED734E1F78D20CECED /* GitScope.icns */; };
 		02FCE8E99D50B3DE74CCC7EE /* MetadataDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 131CD1984658FF9364745448 /* MetadataDatabase.swift */; };
 		05F8B70C592BC037DC5739D1 /* BundleCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF17412A72DB2B3E9B4137F /* BundleCheck.swift */; };
@@ -50,6 +51,7 @@
 		8008F3C320BC2EA286B2E2BD /* WorkspaceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B22ADB8457CAC60A30FABC /* WorkspaceResolver.swift */; };
 		8D7DBCFDA4A4B9F933835591 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3959FF9E7BE1C290294E20F6 /* SettingsView.swift */; };
 		8DF604DEB33646928AEA0650 /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DDCD6AB0CD0847055A6E6B3 /* OverviewView.swift */; };
+		8FBFDC1514F2BFE3D4D13471 /* WorktreeActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D37A65051FFAC2D1DE4D11D /* WorktreeActivity.swift */; };
 		94C79CFEF59D6FA38FF0C9DB /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB3D9D0F35037DC78F24517 /* Diagnostics.swift */; };
 		96F747E75FB943BA2151CEAC /* LocalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 918F10B5142828B90364033E /* LocalStore.swift */; };
 		9DC012B306913D01F57573A5 /* VisitSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3B1B208BAC81C5226BDB522 /* VisitSummary.swift */; };
@@ -102,6 +104,7 @@
 		3AABB218AFCDD44B86DD0D5B /* CommitGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommitGraphTests.swift; sourceTree = "<group>"; };
 		3DDCD6AB0CD0847055A6E6B3 /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
 		3E40AF0525EA73DA659B3B35 /* RepositoryEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryEvents.swift; sourceTree = "<group>"; };
+		4D37A65051FFAC2D1DE4D11D /* WorktreeActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorktreeActivity.swift; sourceTree = "<group>"; };
 		58EC9576305B80CCF2950DE8 /* ScopeModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopeModelTests.swift; sourceTree = "<group>"; };
 		5BB3D9D0F35037DC78F24517 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		5BC998E67082D4F5EF494A12 /* ChangeTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeTable.swift; sourceTree = "<group>"; };
@@ -237,6 +240,7 @@
 				8FCFBC57D53150B75B91E5BD /* CodexAdapter.swift */,
 				05C48D5E337C1BAEBECA1283 /* CodexWindow.swift */,
 				131CD1984658FF9364745448 /* MetadataDatabase.swift */,
+				4D37A65051FFAC2D1DE4D11D /* WorktreeActivity.swift */,
 			);
 			path = Codex;
 			sourceTree = "<group>";
@@ -497,6 +501,7 @@
 				8008F3C320BC2EA286B2E2BD /* WorkspaceResolver.swift in Sources */,
 				10A350982B2A79627D8A160B /* WorkspaceResolverTests.swift in Sources */,
 				3DCF6F2E1FD7051D5F719CA6 /* WorkspaceScan.swift in Sources */,
+				8FBFDC1514F2BFE3D4D13471 /* WorktreeActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -537,6 +542,7 @@
 				AB5D43209496F8E6D22BEF75 /* VisitSummary.swift in Sources */,
 				BA6300373732C05DB99A0F16 /* WorkspaceResolver.swift in Sources */,
 				13986526F8F471699B42E05D /* WorkspaceScan.swift in Sources */,
+				001326C6542BE7F6060DE18B /* WorktreeActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -648,7 +654,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -665,7 +671,7 @@
 				GITSCOPE_REVISION = development;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.1.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -714,7 +720,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -737,7 +743,7 @@
 				GITSCOPE_REVISION = development;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.1.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
