@@ -22,7 +22,16 @@ GitScope/
 │   ├── Refresh/                  会话采样、刷新调度、FSEvents 及离开摘要
 │   ├── Storage/                  版本化本机记录及偏好
 │   ├── History/                  提交父子关系、分支线布局与绘制
-│   ├── UI/                       弹窗、原生文件表格、全局窗口、差异和设置
+│   ├── UI/
+│   │   ├── Style.swift           深浅色、对比色、仓库头像和控件
+│   │   ├── Presentation.swift    状态栏文案、路径与数量展示
+│   │   ├── OverviewView.swift    主导航、仓库列表、查看目标和会话选择
+│   │   ├── PopoverView.swift     菜单栏弹窗、最近活动与选择器
+│   │   ├── HistoryView.swift     提交范围、分页、搜索、详情与工作树
+│   │   ├── ChangeTable.swift     原生文件列表与行复用
+│   │   ├── FileChangesView.swift 文件筛选、差异切换和文本预览
+│   │   ├── PatchLayout.swift     有界解析差异块、新旧行号及增删数
+│   │   └── SettingsView.swift    入口、外观、扫描、绑定和诊断
 │   ├── Resources/GitScope.icns   签入工程的原生图标
 │   └── Info.plist                菜单栏应用标志和构建标识
 ├── tests/                XCTest 测试，按模块分组，数据和仓库在运行时临时创建
@@ -35,9 +44,17 @@ GitScope/
 
 ## 运行链路
 
-1. `Entry` 启动 `AppDelegate`，后者创建 `NSStatusItem`、`NSPopover` 和主线程上的 `ScopeModel`。主窗口和设置按需创建。常规启动只使用本机用户的数据路径。
+1. `Entry` 启动 `AppDelegate`，后者创建 `NSStatusItem`、`NSPopover` 和主线程上的 `ScopeModel`。菜单栏由 `isVisible` 控制，Dock 由 `setActivationPolicy` 切换。手动打开会进入主窗口，登录或 `--background` 启动保持后台。关闭主窗口立即释放历史数据，窗口和弹窗视图保留两秒以复用。常规启动只使用本机用户的数据路径。
 2. `DesktopReader` 组合 `CodexWindow` 与 `CodexAdapter`。在单个只读连接上比较各库的 `data_version`，必要时重读。全局路由和线程元数据必须在一次稳定的版本区间内匹配。
 3. `WorkspaceResolver` 根据会话、手选绑定、路径证据和 Git 身份输出选择、待选列表或错误。主工作树和独立工作树按根目录、专用与公共 Git 目录及文件系统身份区分。历史观察不能代替显式绑定。
 4. `RefreshCoordinator` 合并工作树读取，限制并发并优先处理当前选择。`GitProcess` 统一约束所有 Git 子进程。`RequestLedger` 在返回主线程时再次匹配选择序号、目标和请求号。文件事件在后台按路径合并，共用引用的工作树一起失效。
-5. `PopoverView` 只使用当前选择已核验的快照。`OverviewView` 使用独立的 `BrowserState` 浏览其他仓库。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryView` 分页时固定到同一 HEAD。
-6. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。所有启动、测试、打包命令见[项目入口](../README.md)。
+5. `PopoverView` 只使用当前选择已核验的快照。`OverviewView` 的 `BrowserState` 自动跟随单个已确认目标，手动浏览其他仓库时保持查看位置。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryReader` 固定当前 HEAD 或一组本地分支起点，每次读取 60 条提交。搜索保留图的父子连线，提交详情按需加载。
+6. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
+
+## 隔离验收选项
+
+`scripts/verify-bundle.py` 默认使用测试专用偏好域、模拟数据库与临时仓库。应用窗口位于桌面下方，全透明且不接收鼠标事件。以下几项分别运行，避免截图干扰计时。
+
+- `--quiet-idle 60` 在打开界面前关闭主线程计时探针，记录 60 秒的进程 CPU、物理内存和 Git 命令数。`--idle 60` 另行开启 16 毫秒探针采样主线程间隔。
+- `--check-entries` 操作设置内的原生开关，短暂向系统注册并隐藏测试进程的菜单栏和 Dock 图标。默认跳过实际注册。
+- `--profile-windows 40` 单独进行 40 轮窗口开合和提交阅读压力测试，报告首次与重复操作用时、主线程间隔、窗口释放与内存。
