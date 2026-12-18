@@ -105,7 +105,7 @@ private final class ChangeRow: NSTableRowView {
         let rect = bounds.insetBy(dx: 8, dy: 0)
         NSColor(Ink.selected).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-        NSColor(Ink.marker).setFill()
+        NSColor(Ink.main).setFill()
         let bar = NSRect(x: rect.minX, y: rect.midY - 11, width: 3, height: 22)
         NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
     }
@@ -147,25 +147,12 @@ private final class ChangeCell: NSTableCellView {
         let path = file.displayPath
         title.stringValue = path
         subtitle.stringValue = (file.submodule == nil ? "" : "子模块 · ") + file.description
-        let symbol = file.icon
-        icon.image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)
-        icon.contentTintColor = symbol.tint
-        subtitle.textColor = NSColor(file.color)
+        let status = file.status
+        icon.image = NSImage(systemSymbolName: status.symbol, accessibilityDescription: nil)
+        icon.contentTintColor = NSColor(status.color)
+        subtitle.textColor = NSColor(status.color)
         needsDisplay = true
         toolTip = path
         setAccessibilityLabel(path + "，" + subtitle.stringValue)
-    }
-}
-
-extension FileChange {
-    var icon: (name: String, tint: NSColor) {
-        if conflict { return ("exclamationmark.triangle.fill", NSColor(Ink.red)) }
-        if submodule != nil { return ("shippingbox.fill", NSColor(Ink.violet)) }
-        switch (path as NSString).pathExtension.lowercased() {
-        case "swift": return ("swift", .scope(0xcb4709, 0xffad6b))
-        case "png", "jpg", "gif", "svg", "webp": return ("photo", NSColor(Ink.teal))
-        case "md", "txt", "rst": return ("doc.richtext", NSColor(Ink.muted))
-        default: return ("chevron.left.forwardslash.chevron.right", NSColor(Ink.muted))
-        }
     }
 }

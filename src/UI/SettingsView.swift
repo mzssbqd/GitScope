@@ -31,7 +31,7 @@ struct SettingsView: View {
                             Spacer(minLength: 0)
                         }
                         .font(.system(size: 14.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Ink.accent : Ink.main)
+                        .foregroundStyle(Ink.main)
                         .padding(.horizontal, 12).frame(height: 38)
                         .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
@@ -331,7 +331,7 @@ struct SettingsView: View {
                             ForEach(checks) { check in
                                 HStack {
                                     Image(systemName: check.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                        .foregroundStyle(check.ok ? Ink.teal : Ink.gold)
+                                        .foregroundStyle(check.ok ? Ink.green : Ink.gold)
                                     Text(check.name).frame(width: 100, alignment: .leading)
                                     Text(check.outcome).foregroundStyle(Ink.muted).lineLimit(2).help(check.outcome)
                                     Spacer(minLength: 0)
@@ -422,7 +422,7 @@ final class SettingsSwitchButton: NSButton {
     }
     override func draw(_ dirtyRect: NSRect) {
         let on = state == .on
-        let tint = on ? NSColor(Ink.marker) : .scope(0x969591, 0x656561)
+        let tint = on ? NSColor(Ink.branch) : .scope(0x8c959f, 0x656c76)
         tint.withAlphaComponent(isEnabled ? (isHighlighted ? 0.83 : 1) : 0.46).setFill()
         drawFocusRingMask()
         let side = bounds.height - 5

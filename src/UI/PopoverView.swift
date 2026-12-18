@@ -93,7 +93,7 @@ struct PopoverView: View {
         let focus = model.focus
         let caution = focus.phase == .choice || focus.phase == .unavailable
         let subtitle = focus.session?.name?.singleLine ?? ""
-        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.teal : Ink.main
+        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.green : Ink.main
         return HStack(spacing: 9) {
             let badge = HStack(spacing: 5) {
                 Image(systemName: focus.symbol).font(.system(size: 12, weight: .medium))
@@ -228,7 +228,7 @@ struct PopoverView: View {
             HStack(spacing: 10) {
                 Text("\(count) 个仓库").font(.system(size: 19, weight: .bold))
                 Text(values.count == count ? (dirty == 0 ? "无文件改动" : "\(dirty) 仓有改动") : "已读取 \(values.count) 仓")
-                    .foregroundStyle(values.count == count ? (dirty == 0 ? Ink.teal : Ink.gold) : Ink.muted)
+                    .foregroundStyle(values.count == count ? (dirty == 0 ? Ink.green : Ink.gold) : Ink.muted)
                 if errors > 0 { Text("\(errors) 仓异常").foregroundStyle(Ink.red) }
             }.help(model.focus.reason).padding(.horizontal, 9)
             ScrollView {
@@ -327,9 +327,9 @@ private struct BranchLine: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 if ahead == 0 && behind == 0 {
-                    Text("本地记录一致").foregroundStyle(Ink.teal)
+                    Text("本地记录一致").foregroundStyle(Ink.green)
                 } else {
-                    if ahead > 0 { Text("↑ 领先 \(ahead)").foregroundStyle(Ink.teal) }
+                    if ahead > 0 { Text("↑ 领先 \(ahead)").foregroundStyle(Ink.green) }
                     if behind > 0 { Text("↓ 落后 \(behind)").foregroundStyle(Ink.gold) }
                 }
             }.fixedSize().font(.system(size: 13.5, weight: .semibold)).monospacedDigit()
@@ -363,7 +363,7 @@ private struct MenuLink: View {
             HStack(spacing: 4) {
                 Text(title)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-            }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(Ink.muted)
+            }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(Ink.accent)
                 .frame(height: 25).contentShape(Rectangle())
         }.buttonStyle(.plain).fixedSize()
     }
@@ -378,7 +378,7 @@ private struct MenuChanges: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 if files.isEmpty {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Ink.teal)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Ink.green)
                 }
                 if files.isEmpty {
                     Text("工作区干净").font(.system(size: 15, weight: .semibold))
@@ -401,10 +401,10 @@ private struct MenuChanges: View {
             }.frame(minHeight: 25).padding(.horizontal, 8)
             if !files.isEmpty || snapshot.stash > 0 {
                 HStack(spacing: 14) {
-                    if snapshot.staged > 0 { metric("已暂存", snapshot.staged, Ink.teal) }
-                    if snapshot.unstaged > 0 { metric("未暂存", snapshot.unstaged, Ink.gold) }
-                    if snapshot.untracked > 0 { metric("未跟踪", snapshot.untracked, Ink.subtle) }
-                    if snapshot.stash > 0 { metric("贮藏", snapshot.stash, Ink.violet) }
+                    if snapshot.staged > 0 { metric("已暂存", snapshot.staged) }
+                    if snapshot.unstaged > 0 { metric("未暂存", snapshot.unstaged) }
+                    if snapshot.untracked > 0 { metric("未跟踪", snapshot.untracked) }
+                    if snapshot.stash > 0 { metric("贮藏", snapshot.stash) }
                 }.lineLimit(1).padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 4)
                     .help("改动总数按路径去重，部分暂存的文件同时计入已暂存和未暂存。")
             }
@@ -412,13 +412,13 @@ private struct MenuChanges: View {
                 ForEach(files) { file in
                     Button { actions.preview(snapshot.tree, .file(file.id)) } label: {
                         HStack(spacing: 9) {
-                            let icon = file.icon
-                            Image(systemName: icon.name).font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(Color(nsColor: icon.tint)).frame(width: 18)
+                            let status = file.status
+                            Image(systemName: status.symbol).font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(status.color).frame(width: 18)
                             Text(file.displayPath).lineLimit(1).truncationMode(.middle)
                                 .font(.system(size: 14, weight: .regular)).foregroundStyle(Ink.main)
                             Spacer(minLength: 0)
-                            Text(file.description).font(.system(size: 12.5, weight: .medium)).foregroundStyle(file.color)
+                            Text(file.description).font(.system(size: 12.5, weight: .medium)).foregroundStyle(status.color)
                                 .lineLimit(1).fixedSize()
                         }.padding(.horizontal, 8).frame(height: 31).contentShape(Rectangle())
                     }.buttonStyle(MenuRowStyle()).help(file.displayPath + "\n" + file.description)
@@ -427,9 +427,8 @@ private struct MenuChanges: View {
         }.padding(.horizontal, 9).padding(.vertical, 12)
     }
 
-    private func metric(_ name: String, _ number: Int, _ color: Color) -> some View {
+    private func metric(_ name: String, _ number: Int) -> some View {
         HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12.5)).foregroundStyle(Ink.muted)
             Text("\(number)").font(.system(size: 13.5, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.main)
         }.accessibilityElement(children: .combine)
@@ -482,7 +481,7 @@ private struct RecentCommits: View {
 
     private func tone(_ summary: VisitSummary) -> Color {
         switch summary {
-        case .added: Ink.teal
+        case .added: Ink.green
         case .rewritten, .unavailable: Ink.gold
         default: Ink.muted
         }
@@ -530,7 +529,7 @@ struct TreeSnippet: View {
                         .foregroundStyle(Ink.red).font(.caption)
                 } else if !tree.isBare {
                     if snapshot.fileCount == 0 {
-                        Text("干净").font(Ink.caption).foregroundStyle(Ink.teal).fixedSize().accessibilityLabel("工作区干净")
+                        Text("干净").font(Ink.caption).foregroundStyle(Ink.green).fixedSize().accessibilityLabel("工作区干净")
                     } else {
                         Text("\(snapshot.fileCount) 项").font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Ink.gold).accessibilityLabel(snapshot.headline)

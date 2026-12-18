@@ -1,28 +1,25 @@
 import SwiftUI
 
 extension FileChange {
-    var description: String {
-        if conflict { return "合并冲突" }
-        if alsoUntracked { return "已暂存删除 · 新文件未跟踪" }
-        if untracked { return "未跟踪" }
-        if staged && unstaged { return "部分暂存" }
-        let type: String
-        switch staged ? index : working {
-        case "R": type = "重命名"
-        case "C": type = "复制"
-        case "A": type = "新增"
-        case "D": type = "删除"
-        case "T": type = "类型变更"
-        default: type = "修改"
+    // A partially staged file initially opens the working-tree diff.
+    var status: (label: String, symbol: String, color: Color) {
+        if conflict { return ("合并冲突", "exclamationmark.triangle.fill", Ink.red) }
+        if alsoUntracked { return ("已暂存删除 · 新文件未跟踪", "arrow.left.arrow.right.square", Ink.muted) }
+        if untracked { return ("未跟踪", "questionmark.square", Ink.green) }
+        switch unstaged ? working : index {
+        case "A": return ("新增", "plus.square", Ink.green)
+        case "C": return ("复制", "plus.square.on.square", Ink.green)
+        case "D": return ("删除", "minus.square", Ink.red)
+        case "R": return ("重命名", "arrow.right.square", Ink.violet)
+        case "T": return ("类型变更", "pencil", Ink.gold)
+        default: return ("修改", "pencil", Ink.gold)
         }
-        return (staged ? "已暂存" : "未暂存") + " · " + type
     }
 
-    var color: Color {
-        if conflict { return Ink.red }
-        if untracked { return Ink.muted }
-        if staged && !unstaged { return Ink.teal }
-        return Ink.gold
+    var description: String {
+        if conflict || untracked { return status.label }
+        if staged && unstaged { return "部分暂存" }
+        return (staged ? "已暂存" : "未暂存") + " · " + status.label
     }
 
     var displayPath: String {
@@ -109,7 +106,7 @@ struct FileChangesView: View {
         VStack(spacing: 13) {
             Spacer(minLength: 0)
             Image(systemName: snapshot.tree.isBare ? "archivebox.fill" : "checkmark.circle.fill")
-                .font(.system(size: 38, weight: .medium)).foregroundStyle(Ink.teal)
+                .font(.system(size: 38, weight: .medium)).foregroundStyle(Ink.green)
             Text(snapshot.headline).font(.system(size: 22, weight: .bold))
             if let commit = snapshot.commits.first {
                 Text(commit.subject.singleLine).font(.system(size: 16, weight: .medium)).lineLimit(2)
@@ -243,7 +240,7 @@ private struct DiffPane: View {
                         ScopeChoice(label: "已暂存", selected: staged) { browser.cachedPatch = true }
                     }.padding(3).frame(width: 137).background(Ink.inset, in: RoundedRectangle(cornerRadius: 10))
                 } else if !wide {
-                    ScopeBadge(text: change.description, color: change.color)
+                    ScopeBadge(text: change.description, color: change.status.color)
                 }
                 if wide, case .patch(let patch) = content {
                     Hairline(vertical: true).frame(height: 19).padding(.horizontal, 3)
@@ -301,7 +298,7 @@ private struct DiffPane: View {
             IconButton(patch.truncated ? "复制当前已读取的原文" : "复制原始补丁", copied ? "checkmark" : "doc.on.doc") {
                 SystemAction.copy(patch.pages.joined())
                 copied = true
-            }.foregroundStyle(copied ? Ink.teal : Ink.muted)
+            }.foregroundStyle(copied ? Ink.green : Ink.muted)
         }
     }
 
@@ -405,15 +402,15 @@ private struct DiffTextView: NSViewRepresentable {
         let lines = patch.layout.lines[start..<min(patch.layout.lines.count, start + Self.pageLength)]
         let width = max(2, String(lines.map { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0).count)
         let lineColor = NSColor(Ink.subtle)
-        let plus = NSColor.scope(0xe2f5e9, 0x1a392c)
-        let minus = NSColor.scope(0xffe8e4, 0x48272a)
+        let plus = NSColor.scope(0xe6ffec, 0x12261e)
+        let minus = NSColor.scope(0xffebe9, 0x301a20)
         let hunk = NSColor(Ink.inset)
         func column(_ n: Int?) -> String {
             let label = n.map(String.init) ?? ""
             return String(repeating: " ", count: max(0, width - label.count)) + label
         }
-        let addedGutter = NSColor.scope(0xc6ead3, 0x224c39)
-        let removedGutter = NSColor.scope(0xffd5ce, 0x5b3034)
+        let addedGutter = NSColor.scope(0xccffd8, 0x1b4726)
+        let removedGutter = NSColor.scope(0xffcecb, 0x56222a)
         for line in lines {
             var style = attrs
             switch line.kind {
@@ -428,7 +425,7 @@ private struct DiffTextView: NSViewRepresentable {
                 if line.kind == .added {
                     style[.backgroundColor] = plus
                     gutter[.backgroundColor] = addedGutter
-                    gutter[.foregroundColor] = NSColor(Ink.teal)
+                    gutter[.foregroundColor] = NSColor(Ink.green)
                 } else if line.kind == .removed {
                     style[.backgroundColor] = minus
                     gutter[.backgroundColor] = removedGutter
