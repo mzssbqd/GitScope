@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private(set) var overviewWindow: NSWindow?
     private(set) var settingsWindow: NSWindow?
     private(set) var browser = BrowserState()
+    let menuPanel = MenuPanelState()
     private var lastLabel: MenuLabel?
     private var collapsedLabel = false
     private var lastDensity: DisplayDensity?
@@ -50,8 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private lazy var actions = WindowActions(
         overview: { [weak self] tree, page in
             if tree == nil { self?.showAll() }
-            else { self?.openOverview(tree, page: page) }
+            else {
+                if page == .changes { self?.browser.fileQuery = "" }
+                self?.openOverview(tree, page: page)
+            }
         },
+        preview: { [weak self] tree, item in self?.openPreview(tree, item: item) },
         settings: { [weak self] in self?.openSettings() },
         selectFolder: { [weak self] in self?.selectProject() },
         addCandidate: { [weak self] in self?.chooseDirectory(forSession: true) },
@@ -340,7 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func preparePopover() {
         releaseMenu?.cancel()
         guard popover.contentViewController == nil else { return }
-        let host = MenuHost(rootView: PopoverView(model: model, actions: actions))
+        let host = MenuHost(rootView: PopoverView(model: model, actions: actions, panel: menuPanel))
         host.noninteractive = verification
         host.view.appearance = NSApp.appearance
         host.sizingOptions = [.preferredContentSize]
@@ -348,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func popoverDidClose(_ notification: Notification) {
+        menuPanel.reset()
         if model.inPicker && !browser.sessionPanel { model.closePicker() }
         releaseMenu?.cancel()
         releaseMenu = afterClose { [weak self] in
@@ -393,6 +399,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 browser.filter = .all
                 model.addProject(path)
             }
+        }
+    }
+
+    /// A visible menu can change between mouse down and mouse up. Revalidate
+    /// the tree and path or hash before navigating, never substitute the first row.
+    func openPreview(_ tree: Worktree, item: MenuPreview) {
+        guard let snapshot = model.focusedSnapshot(tree) else { return }
+        switch item {
+        case .file(let path):
+            guard snapshot.files.contains(where: { $0.id == path }) else { return }
+            openOverview(tree, page: .changes)
+            browser.fileQuery = ""
+            browser.cachedPatch = false
+            browser.selectedFile = path
+            browser.compactDetail = false
+        case .commit(let hash):
+            guard let commit = snapshot.commits.first(where: { $0.hash == hash }) else { return }
+            openOverview(tree, page: .history)
+            // Isolate the new inspector from a search or a disappearing history
+            // view still owned by the previous checkout.
+            let reader = HistoryReader()
+            reader.select(commit)
+            browser.history = reader
         }
     }
 

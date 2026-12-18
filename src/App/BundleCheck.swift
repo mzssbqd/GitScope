@@ -146,6 +146,34 @@ final class BundleCheck {
                     output["shown"] = app.popover.isShown
                     output["transparent"] = app.popover.contentViewController?.view.window?.alphaValue == 0
                     output["height"] = app.popover.contentSize.height
+                case "menu-file", "menu-commit", "menu-third", "menu-source":
+                    guard app.popover.isShown, let tree = model.focus.targets.first,
+                          let current = model.focusedSnapshot(tree) else { throw CocoaError(.coderInvalidValue) }
+                    if line == "menu-source" {
+                        app.menuPanel.showingOrigin.toggle()
+                    } else if line == "menu-file" {
+                        let items = current.menuFiles
+                        guard items.indices.contains(1) else { throw CocoaError(.coderInvalidValue) }
+                        app.openPreview(tree, item: .file(items[1].id))
+                    } else {
+                        let index = line == "menu-third" ? 2 : 1
+                        guard current.commits.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
+                        output["expected"] = current.commits[index].shortHash
+                        app.openPreview(tree, item: .commit(current.commits[index].hash))
+                    }
+                case "menu-candidate", "menu-choose-all", "menu-confirm", "menu-filter", "menu-clear":
+                    guard app.popover.isShown, let key = model.focus.session?.key, model.focus.phase == .choice
+                    else { throw CocoaError(.coderInvalidValue) }
+                    let picker = app.menuPanel.selection
+                    let available = model.focus.candidates
+                    let matches = picker.matches(available, model: model)
+                    if line == "menu-filter" { picker.search = "CloudBridge" }
+                    else if line == "menu-clear" { picker.search = "" }
+                    else if line == "menu-confirm" { picker.confirm(available, model: model, key: key) }
+                    else if line == "menu-choose-all" { picker.toggle(matches) }
+                    else if let first = matches.first { picker.toggle([first]) }
+                    output["selectedCount"] = picker.chosen.count
+                    output["filteredCount"] = picker.matches(available, model: model).count
                 case "hide-popover":
                     app.popover.performClose(nil)
                     anchorPanel?.orderOut(nil)
@@ -316,14 +344,14 @@ final class BundleCheck {
         guard view.bounds.width > 0, view.bounds.height > 0,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw CocoaError(.coderInvalidValue) }
         view.cacheDisplay(in: view.bounds, to: rep)
-        guard let image = rep.cgImage, let context = CGContext(data: nil, width: Int(view.bounds.width),
-            height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+        // Preserve the native backing scale for small labels in the menu and graph.
+        guard let image = rep.cgImage, let context = CGContext(data: nil, width: image.width,
+            height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { throw CocoaError(.coderInvalidValue) }
-        let rect = CGRect(origin: .zero, size: view.bounds.size)
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         context.setFillColor(NSColor.windowBackgroundColor.cgColor)
         context.fill(rect)
-        context.interpolationQuality = .high
         context.draw(image, in: rect)
         guard let output = context.makeImage(),
               let data = NSBitmapImageRep(cgImage: output).representation(using: .png, properties: [:])

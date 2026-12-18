@@ -70,15 +70,11 @@ extension WorktreeSummary {
 extension GitSnapshot {
     var headline: String { WorktreeSummary(self).headline }
 
-    var tone: Color {
-        if tree.isBare { return .secondary }
-        return conflicts > 0 ? .red : files.isEmpty ? .green : .orange
-    }
-
-    var glyph: String {
-        if tree.isBare { return "archivebox" }
-        if conflicts > 0 { return "exclamationmark.triangle.fill" }
-        return files.isEmpty ? "checkmark.circle.fill" : "circle.fill"
+    /// Preview conflicts first. Keep Git's path order within each group and keep partial additions on a single row.
+    var menuFiles: [FileChange] {
+        if conflicts == 0 { return Array(files.prefix(3)) }
+        let urgent = files.lazy.filter(\.conflict).prefix(3)
+        return Array(urgent) + files.lazy.filter { !$0.conflict }.prefix(3 - urgent.count)
     }
 }
 
@@ -224,29 +220,6 @@ struct ReadIssue: View {
             }
         } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct ChangeCounts: View {
-    let value: GitSnapshot
-    var body: some View {
-        HStack(spacing: 16) {
-            if value.conflicts > 0 { count("冲突", value.conflicts, Ink.red) }
-            count("已暂存", value.staged, Ink.teal)
-            count("未暂存", value.unstaged, Ink.gold)
-            count("未跟踪", value.untracked, Ink.blue)
-        }
-        .lineLimit(1).minimumScaleFactor(0.88)
-        .help("按路径统计。部分暂存的文件同时计入已暂存和未暂存。")
-    }
-
-    private func count(_ label: String, _ number: Int, _ tone: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(tone).frame(width: 7, height: 7)
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-            Text("\(number)").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit()
-                .foregroundStyle(Ink.main)
-        }.accessibilityElement(children: .combine)
     }
 }
 

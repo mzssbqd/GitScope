@@ -518,6 +518,14 @@ def exercise(executable, fixture, options):
         assert shown["shown"] and shown["transparent"] and shown["height"] > 250, shown
         result["firstViewMs"]["presentPopover"] = round(shown["elapsed"], 2)
         result["memory"]["popup"] = memory(client)
+        time.sleep(.20)
+        client.query("menu-source")
+        origin = client.wait(lambda r: 150 < r.get("panelHeight", 0) < shown["height"] - 20 and
+                             r["panelHeight"] == r["panelFitting"])
+        capture(client, options.capture, "origin")
+        client.query("menu-source")
+        client.wait(lambda r: r.get("panelHeight") == shown["height"])
+        result["originHeight"] = origin["panelHeight"]
         fixture.select("/settings")
         inactive = client.wait(lambda r: r["phase"] == "inactive" and r.get("panelHeight", 9999) < shown["height"])
         fixture.select("C")
@@ -563,8 +571,14 @@ def exercise(executable, fixture, options):
                 client.wait(lambda r: r.get("rows") == 1 and r.get("inWorktree"))
                 client.query("no-file")
                 client.wait(lambda r: r.get("rows") == 0 and not r.get("patch"))
-                client.query("all-files")
-                client.wait(lambda r: r.get("rows") == 3 and r.get("inWorktree"))
+                # The menu must open the chosen path even when the window has no results.
+                shown = client.query("show-popover")
+                assert shown["shown"] and shown["transparent"]
+                time.sleep(.23)
+                client.query("menu-file")
+                client.wait(lambda r: r.get("rows") == 3 and r.get("inWorktree") and "panelHeight" not in r)
+                client.query("hide-popover")
+                result["menuFile"] = True
                 result["patchControls"] = True
                 assert client.query("next")["selected"]
                 client.wait(lambda r: r.get("patch") is False)
@@ -612,6 +626,20 @@ def exercise(executable, fixture, options):
                 client.wait(lambda r: r.get("historyFiles") == 2)
                 client.query("head-only")
                 client.wait(lambda r: not r.get("allBranches") and r.get("commits") == 4 and not r["historySelected"])
+                client.query("search-history")
+                chosen_commits = []
+                for press in ("menu-commit", "menu-third"):
+                    shown = client.query("show-popover")
+                    assert shown["shown"] and shown["transparent"]
+                    time.sleep(.22)
+                    expected = client.query(press)["expected"]
+                    chosen_commits.append(expected)
+                    client.wait(lambda r: r.get("historySelected") == expected and r.get("historyFiles") == 1
+                                and r.get("commits") == 4 and r.get("historyMatches") == 0 and "panelHeight" not in r)
+                    client.query("hide-popover")
+                assert len(set(chosen_commits)) == 2
+                result["menuCommits"] = len(chosen_commits)
+                capture(client, options.capture, "menu-commit")
         for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
             client.query(command)
             time.sleep(.18)
@@ -733,17 +761,30 @@ def exercise(executable, fixture, options):
         fixture.select("C")
         candidate = client.wait(lambda r: len(r["candidates"]) == 7 and not r["loading"])
         assert not candidate["confirmed"] and not candidate["targets"], candidate
-        client.query("popover")
+        assert client.query("show-popover")["transparent"]
+        time.sleep(.25)
         capture(client, options.capture, "choose")
-        client.query("choose")
+        assert client.query("menu-candidate")["selectedCount"] == 1
+        assert client.query("menu-filter")["filteredCount"] == 1
+        assert client.query("menu-choose-all")["selectedCount"] == 2
+        assert client.query("menu-choose-all")["selectedCount"] == 1
+        assert client.query("menu-clear")["filteredCount"] == 7
+        time.sleep(.14)
+        capture(client, options.capture, "picked")
+        client.query("menu-confirm")
         selected = candidate["candidates"][0]
         client.target(selected)
         fixture.select("D")
-        client.wait(lambda r: len(r["candidates"]) == 7)
-        client.query("group")
+        client.wait(lambda r: len(r["candidates"]) == 7 and r.get("panelHeight", 0) >= 580)
+        time.sleep(.2)
+        assert client.query("menu-choose-all")["selectedCount"] == 7
+        time.sleep(.14)
+        client.query("menu-confirm")
         client.wait(lambda r: len(r["confirmed"]) == 7)
-        client.query("popover")
+        time.sleep(.15)
         capture(client, options.capture, "group")
+        client.query("hide-popover")
+        result["menuPicker"] = True
         fixture.select("C")
         client.target(selected)
         fixture.select("L")

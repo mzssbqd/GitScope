@@ -150,22 +150,26 @@ private final class ChangeCell: NSTableCellView {
         let path = file.displayPath
         title.stringValue = path
         subtitle.stringValue = (file.submodule == nil ? "" : "子模块 · ") + file.description
-        var name = "doc.text"
-        if file.conflict { name = "exclamationmark.triangle.fill"; tone = .scope(0xbf2d46, 0xff91a7) }
-        else if file.submodule != nil { name = "shippingbox.fill"; tone = .scope(0x7941ba, 0xc9a2ff) }
-        else {
-            switch (file.path as NSString).pathExtension.lowercased() {
-            case "swift": name = "swift"; tone = .scope(0xcb4709, 0xffad6b)
-            case "png", "jpg", "gif", "svg", "webp": name = "photo"; tone = .scope(0x007457, 0x5cdebb)
-            case "md", "txt", "rst": name = "doc.richtext"; tone = .scope(0x305ac9, 0x94b4ff)
-            default: name = "chevron.left.forwardslash.chevron.right"; tone = .scope(0x7644ba, 0xc9a2ff)
-            }
-        }
-        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        let symbol = file.icon
+        tone = symbol.tint
+        icon.image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)
         icon.contentTintColor = tone
         subtitle.textColor = NSColor(file.color)
         needsDisplay = true
         toolTip = path
         setAccessibilityLabel(path + "，" + subtitle.stringValue)
+    }
+}
+
+extension FileChange {
+    var icon: (name: String, tint: NSColor) {
+        if conflict { return ("exclamationmark.triangle.fill", .scope(0xbf2d46, 0xff91a7)) }
+        if submodule != nil { return ("shippingbox.fill", .scope(0x7941ba, 0xc9a2ff)) }
+        switch (path as NSString).pathExtension.lowercased() {
+        case "swift": return ("swift", .scope(0xcb4709, 0xffad6b))
+        case "png", "jpg", "gif", "svg", "webp": return ("photo", .scope(0x007457, 0x5cdebb))
+        case "md", "txt", "rst": return ("doc.richtext", .scope(0x305ac9, 0x94b4ff))
+        default: return ("chevron.left.forwardslash.chevron.right", .scope(0x7644ba, 0xc9a2ff))
+        }
     }
 }

@@ -6,9 +6,15 @@ enum DetailPage: String, CaseIterable {
     case worktrees = "工作树"
 }
 
+enum MenuPreview {
+    case file(Data)
+    case commit(String)
+}
+
 @MainActor
 struct WindowActions {
     var overview: (Worktree?, DetailPage) -> Void
+    var preview: (Worktree, MenuPreview) -> Void
     var settings: () -> Void
     var selectFolder: () -> Void
     var addCandidate: () -> Void
@@ -17,224 +23,466 @@ struct WindowActions {
     var exit: () -> Void
 }
 
+@MainActor @Observable
+final class MenuPanelState {
+    var showingOrigin = false
+    let selection = CandidateSelection()
+
+    func reset() {
+        showingOrigin = false
+        selection.reset()
+    }
+}
+
 struct PopoverView: View {
     let model: ScopeModel
     let actions: WindowActions
 
+    let panel: MenuPanelState
+
+    private var single: Worktree? {
+        guard !model.inPicker, model.focus.phase == .ready, model.focus.targets.count == 1 else { return nil }
+        return model.focus.targets.first
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            VStack(alignment: .leading, spacing: 0) {
+                session
+                if let tree = single { identity(tree, snapshot: model.focusedSnapshot(tree)) }
+            }
+            .padding(.horizontal, 17).padding(.vertical, 11)
+            .background(LinearGradient(colors: [Ink.selected.opacity(0.85), Ink.sidebar],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing))
             Hairline()
-            if model.inPicker || model.focus.phase == .choice {
-                if let session = model.focus.session {
-                    CandidateSelector(model: model, session: session, actions: actions).id(session.key)
-                        .padding(14)
-                }
+            if let active = model.focus.session, model.inPicker || model.focus.phase == .choice {
+                CandidateSelector(model: model, session: active, actions: actions, selection: panel.selection).id(active.key)
+                    .padding(16)
             } else {
                 switch model.focus.phase {
                 case .identifying: progress("正在识别工作树…")
                 case .unavailable, .inactive: empty
                 case .ready:
-                    if model.focus.targets.count == 1, let tree = model.focus.targets.first {
-                        summary(tree)
+                    if let tree = single {
+                        if panel.showingOrigin { origin(tree) }
+                        else { summary(tree) }
                     } else { groupSummary }
                 case .choice: EmptyView()
                 }
             }
             if let warning = model.storeWarning ?? model.watcherWarning {
-                ReadIssue(message: warning).font(Ink.caption).lineLimit(3).padding(.horizontal, 8)
+                ReadIssue(message: warning).font(Ink.caption).lineLimit(3).padding(.horizontal, 16).padding(.bottom, 8)
             }
             Hairline()
             footer
         }
-        .frame(width: 410).background(Ink.paper)
+        .frame(width: 416).background(Ink.paper)
         .foregroundStyle(Ink.main).tint(Ink.blue).fixedSize(horizontal: false, vertical: true)
+        .onChange(of: single) { panel.showingOrigin = false }
+        .onChange(of: model.focus.session?.key) { panel.reset() }
         .onExitCommand {
-            if model.inPicker { model.closePicker() }
+            if panel.showingOrigin { panel.showingOrigin = false }
+            else if model.inPicker { model.closePicker() }
             else { actions.dismiss() }
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 11) {
-            Image(systemName: model.focus.symbol)
-                .font(.system(size: 17, weight: .medium)).foregroundStyle(Ink.blue)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(model.focus.mode.rawValue).font(.system(size: 14, weight: .semibold)).help(model.focus.evidence)
-                    if model.focus.mode == .recent {
-                        Text("未核验标题").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                            .help(model.focus.evidence)
-                    }
+    private var session: some View {
+        let focus = model.focus
+        let caution = focus.phase == .choice || focus.phase == .unavailable
+        let subtitle = focus.session?.name?.singleLine ?? ""
+        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.teal : Ink.blue
+        return HStack(spacing: 9) {
+            let badge = HStack(spacing: 5) {
+                Image(systemName: focus.symbol).font(.system(size: 12, weight: .medium))
+                Text(focus.mode == .idle ? "GitScope" : focus.mode.rawValue)
+                    .font(.system(size: 12.5, weight: .medium))
+                if single != nil {
+                    Image(systemName: panel.showingOrigin ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
                 }
-                if let session = model.focus.session {
-                    Text(session.name?.isEmpty == false ? session.name!.singleLine : "本地会话")
-                        .lineLimit(1).truncationMode(.middle).font(.system(size: 13))
-                        .foregroundStyle(Ink.muted).help(session.cwd)
-                } else {
-                    Text("GitScope").font(.system(size: 13)).foregroundStyle(Ink.muted)
-                }
+            }.fixedSize().foregroundStyle(tone)
+                .padding(.horizontal, 8).frame(height: 24)
+                .background(tone.opacity(panel.showingOrigin ? 0.16 : 0.085), in: Capsule())
+            if single != nil {
+                Button { panel.showingOrigin.toggle() } label: { badge }.buttonStyle(.plain)
+                    .accessibilityValue(panel.showingOrigin ? "已展开" : "已收起").help("核对会话来源和工作树路径")
+            } else { badge }
+            if !subtitle.isEmpty {
+                Text(subtitle).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main).lineLimit(1)
+                    .truncationMode(.middle).help(subtitle + "\n" + (focus.session?.cwd ?? ""))
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 1)
             Group {
                 if model.inPicker {
                     Button("返回") { model.closePicker() }
                 } else if model.library.pinned != nil {
                     Button("恢复跟随") { model.unpin() }
-                } else if model.focus.session != nil && model.focus.phase != .choice {
-                    Button("更换仓库") { model.openPicker() }
+                } else if model.focus.session != nil && focus.phase != .choice {
+                    Button { model.openPicker() } label: {
+                        HStack(spacing: 4) {
+                            Text("更换仓库")
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+                        }
+                    }
                 }
-            }.buttonStyle(ScopeButtonStyle(compact: true)).fixedSize()
-        }.padding(.horizontal, 16).frame(height: 58).background(Ink.sidebar)
+            }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.blue).fixedSize()
+        }
+        .frame(height: 25)
+        .help((focus.mode == .recent ? "按最近写入的路由识别，未核验窗口标题。\n" : "") + focus.evidence)
     }
 
-    private func progress(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text(message).foregroundStyle(Ink.muted)
-        }.frame(maxWidth: .infinity, minHeight: 60)
-    }
-
-    @ViewBuilder private func summary(_ tree: Worktree) -> some View {
-        let snapshot = model.focusedSnapshot(tree)
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 11) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(tree.displayName).font(.system(size: 18.5, weight: .semibold))
-                        .lineLimit(1).truncationMode(.middle).help(tree.root)
-                    Label(snapshot?.branchLabel ?? tree.kind, systemImage: tree.isBare ? "archivebox" : "arrow.triangle.branch")
-                        .lineLimit(1).truncationMode(.middle).font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(Ink.blue).help(snapshot?.branchLabel ?? tree.root)
+    private func identity(_ tree: Worktree, snapshot: GitSnapshot?) -> some View {
+        let shared = model.focus.session.map { model.library.shared(tree, by: $0.key) } == true
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Button { actions.overview(tree, .changes) } label: {
+                    Text(tree.displayName).font(.system(size: 23, weight: .bold))
+                        .lineLimit(1).truncationMode(.middle)
+                }.buttonStyle(.plain).help(tree.root + "\n" + model.focus.reason)
+                    .contextMenu { Button("复制完整路径") { SystemAction.copy(tree.root) } }
+                if !tree.isBare {
+                    Button { actions.overview(tree, .worktrees) } label: {
+                        Text(shared ? "共用工作树" : tree.kind)
+                            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(shared ? Ink.gold : Ink.muted)
+                    }.buttonStyle(.plain).fixedSize().help("查看工作树\n" + tree.root)
                 }
                 Spacer(minLength: 0)
                 if model.loading.contains(tree) { ProgressView().controlSize(.mini) }
                 if model.library.pinned == nil {
                     IconButton("固定此工作树", "pin") { model.pin(tree) }
                 }
-                IconButton("在 Finder 中显示", "folder") { SystemAction.reveal(tree.root) }
+                IconButton("在 Finder 中显示\n" + tree.root, "folder") { SystemAction.reveal(tree.root) }
             }
-            HStack(spacing: 6) {
-                Text(tree.kind)
-                if let snapshot { Text("·"); RelativeRead(date: snapshot.readAt) }
-                if let key = model.focus.session?.key, model.library.shared(tree, by: key) {
-                    Text("· 共用工作树").foregroundStyle(Ink.gold)
+            if let snapshot {
+                BranchLine(snapshot: snapshot) { actions.overview(tree, .worktrees) }
+            }
+        }.padding(.top, 10).padding(.bottom, 3)
+    }
+
+    private func origin(_ tree: Worktree) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            if let session = model.focus.session {
+                if let title = session.name, !title.isEmpty {
+                    Text(title.singleLine).font(.system(size: 15.5, weight: .semibold)).lineLimit(3).help(title)
                 }
-            }.font(.system(size: 13)).foregroundStyle(Ink.muted).lineLimit(1)
-            Text(tree.root).lineLimit(1).truncationMode(.middle).font(.system(size: 12.5))
-                .foregroundStyle(Ink.muted).help(model.focus.reason + "\n" + tree.root)
-            if let error = model.errors[tree] {
-                ReadIssue(message: error, last: model.snapshots[tree]?.readAt).lineLimit(4).help(error)
-            } else if let snapshot {
+                if !model.focus.evidence.isEmpty {
+                    Label(model.focus.evidence, systemImage: model.focus.mode == .current ? "checkmark.circle" : "info.circle")
+                        .foregroundStyle(Ink.muted).lineLimit(3)
+                }
+                sourcePath("会话目录", session.cwd)
                 Hairline()
-                HStack {
-                    Image(systemName: snapshot.glyph).foregroundStyle(snapshot.conflicts > 0 ? Ink.red :
-                                            snapshot.files.isEmpty ? Ink.teal : Ink.blue)
-                        .font(.system(size: snapshot.files.isEmpty || snapshot.conflicts > 0 ? 15 : 9))
-                    Text(snapshot.headline).font(.system(size: 14.5, weight: .semibold))
-                    Spacer()
-                    if !snapshot.files.isEmpty {
-                        Button("查看差异") { actions.overview(tree, .changes) }
-                            .buttonStyle(ScopeButtonStyle(kind: .primary, compact: true))
-                    }
-                }
-                if !tree.isBare {
-                    ChangeCounts(value: snapshot)
-                    UpstreamLine(value: snapshot.upstream).foregroundStyle(Ink.muted)
-                    if case .tracking = snapshot.upstream {
-                        Text("基于本地跟踪记录").font(Ink.caption).foregroundStyle(Ink.muted)
-                    }
-                }
-            } else { progress("正在读取 Git 状态…") }
-        }.padding(15)
-        if let snapshot, model.errors[tree] == nil {
-            Hairline().padding(.horizontal, 15)
-            RecentCommits(snapshot: snapshot, summary: model.summaries[tree]?.text) { actions.overview(tree, .history) }
+            }
+            sourcePath("工作树路径", tree.root)
+            if !model.focus.reason.isEmpty {
+                Text(model.focus.reason).foregroundStyle(Ink.muted).lineLimit(3).help(model.focus.reason)
+            }
+            Button { panel.showingOrigin = false } label: {
+                Label("返回 Git 状态", systemImage: "chevron.left")
+            }.buttonStyle(.plain).foregroundStyle(Ink.blue)
+        }.font(.system(size: 13.5)).padding(17).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sourcePath(_ label: String, _ path: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).font(.system(size: 13, weight: .semibold))
+                Text(path).font(.system(size: 13, design: .monospaced))
+                    .lineLimit(4).truncationMode(.middle).textSelection(.enabled).help(path)
+            }
+            Spacer(minLength: 0)
+            IconButton("复制" + label, "doc.on.doc") { SystemAction.copy(path) }
         }
+    }
+
+    private func progress(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(message).foregroundStyle(Ink.muted)
+        }.frame(maxWidth: .infinity, minHeight: 74)
+    }
+
+    @ViewBuilder private func summary(_ tree: Worktree) -> some View {
+        if let error = model.errors[tree] {
+            VStack(alignment: .leading, spacing: 12) {
+                ReadIssue(message: error, last: model.snapshots[tree]?.readAt).lineLimit(4).help(error)
+                Button("重新读取") { model.request(tree, priority: true) }.buttonStyle(ScopeButtonStyle(compact: true))
+            }.padding(17)
+        } else if let snapshot = model.focusedSnapshot(tree) {
+            if !tree.isBare {
+                MenuChanges(snapshot: snapshot, actions: actions)
+                Hairline().padding(.horizontal, 17)
+            }
+            RecentCommits(snapshot: snapshot, summary: model.summaries[tree], actions: actions)
+        } else { progress("正在读取 Git 状态…") }
     }
 
     private var groupSummary: some View {
         let values = model.focus.targets.compactMap(model.focusedSnapshot)
         let count = model.focus.targets.count
         let dirty = values.filter { !$0.files.isEmpty }.count
-        return VStack(alignment: .leading, spacing: 9) {
-            Text(values.count == count ? "\(count) 仓 · \(dirty) 仓有改动" : "\(count) 仓 · 已读取 \(values.count) 仓")
-                .font(.system(size: 16, weight: .semibold))
-            Text(model.focus.reason).font(.system(size: 13)).lineLimit(2).foregroundStyle(Ink.muted)
+        let errors = model.focus.targets.filter { model.errors[$0] != nil }.count
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Text("\(count) 个仓库").font(.system(size: 19, weight: .bold))
+                Text(values.count == count ? (dirty == 0 ? "无文件改动" : "\(dirty) 仓有改动") : "已读取 \(values.count) 仓")
+                    .foregroundStyle(values.count == count ? (dirty == 0 ? Ink.teal : Ink.gold) : Ink.muted)
+                if errors > 0 { Text("\(errors) 仓异常").foregroundStyle(Ink.red) }
+            }.help(model.focus.reason).padding(.horizontal, 9)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.focus.targets) { tree in
-                        HStack {
+                        HStack(spacing: 4) {
                             Button { actions.overview(tree, .changes) } label: {
                                 TreeSnippet(model: model, tree: tree, relativeTo: model.focus.session?.cwd,
-                                            focused: true).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                                            focused: true).frame(height: 55).padding(.horizontal, 9)
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(MenuRowStyle())
                             IconButton("固定此工作树", "pin") { model.pin(tree) }
-                        }.frame(height: 61).overlay(alignment: .bottom) { Hairline().padding(.leading, 34) }
+                        }.frame(height: 58)
                     }
                 }
-            }.frame(height: min(330, CGFloat(count) * 61))
-        }.padding(15)
+            }.frame(height: min(348, CGFloat(count) * 58))
+        }.padding(.horizontal, 9).padding(.top, 16).padding(.bottom, 10)
     }
 
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if model.focus.phase == .unavailable {
-                ReadIssue(message: model.focus.reason).lineLimit(5).help(model.focus.reason)
-            } else {
-                Label(model.focus.reason, systemImage: "rectangle.on.rectangle.slash").font(.system(size: 14.5, weight: .medium))
-            }
-            Text("从“全部仓库”选择工作树，也可以添加本地项目并固定。")
-                .font(.system(size: 13.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        let unavailable = model.focus.phase == .unavailable
+        return VStack(alignment: .leading, spacing: 11) {
+            Label(unavailable ? "需要确认工作树" : "暂无本地会话",
+                  systemImage: unavailable ? "exclamationmark.circle" : "rectangle.on.rectangle.slash")
+                .font(.system(size: 17.5, weight: .semibold)).foregroundStyle(unavailable ? Ink.gold : Ink.main)
+            Text(model.focus.reason).font(.system(size: 14)).foregroundStyle(Ink.muted).lineLimit(5)
+                .fixedSize(horizontal: false, vertical: true).help(model.focus.reason)
             HStack {
+                if unavailable { Button("重新识别") { model.poll(refresh: true) } }
                 Button("添加项目…", action: actions.selectFolder)
-                if model.focus.phase == .unavailable {
-                    Button("重新识别") { model.poll(refresh: true) }
-                }
             }.buttonStyle(ScopeButtonStyle(compact: true))
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(17)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
     }
 
     private var footer: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 7) {
             Button { actions.overview(nil, .changes) } label: {
                 Label("全部仓库", systemImage: "sidebar.left")
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.blue)
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Ink.blue)
             }.buttonStyle(.plain).keyboardShortcut("1").help("全部仓库 ⌘1")
-            Spacer()
+            Spacer(minLength: 0)
+            if let tree = single, let snapshot = model.focusedSnapshot(tree) {
+                RelativeRead(date: snapshot.readAt).font(.system(size: 12.5)).foregroundStyle(Ink.muted)
+            }
             IconButton("刷新 ⌘R", "arrow.clockwise") { model.poll(refresh: true) }.keyboardShortcut("r")
+            Hairline(vertical: true).frame(height: 16)
             IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
             IconButton("退出 GitScope ⌘Q", "power", action: actions.exit).keyboardShortcut("q")
-        }.padding(.leading, 17).padding(.trailing, 11).frame(height: 46).background(Ink.sidebar)
+        }.padding(.leading, 17).padding(.trailing, 11).frame(height: 45).background(Ink.sidebar)
+    }
+}
+
+private struct BranchLine: View {
+    let snapshot: GitSnapshot
+    let open: () -> Void
+
+    private var local: some View {
+        Button(action: open) {
+            HStack(spacing: 5) {
+                Image(systemName: snapshot.tree.isBare ? "archivebox" : "arrow.triangle.branch")
+                Text(snapshot.branchLabel.singleLine).lineLimit(1).truncationMode(.middle)
+            }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.blue)
+        }.buttonStyle(.plain).help(snapshot.branchLabel + "\n" + snapshot.tree.root)
+    }
+
+    var body: some View {
+        Group {
+            if case let .tracking(name, ahead, behind) = snapshot.upstream {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) {
+                        local.fixedSize()
+                        upstream(name, ahead: ahead, behind: behind, compact: true)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        local
+                        upstream(name, ahead: ahead, behind: behind, compact: false)
+                    }
+                }
+            } else {
+                HStack(spacing: 7) {
+                    local
+                    if !snapshot.tree.isBare && snapshot.upstream != .detached && snapshot.upstream != .unborn {
+                        Text("·")
+                        Text(snapshot.upstream.text).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+            }
+        }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.muted).frame(minHeight: 22)
+            .help(snapshot.upstream.text + "\n仅依据本地跟踪记录，未向远端查询")
+    }
+
+    private func upstream(_ name: String, ahead: Int, behind: Int, compact: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "arrow.left.arrow.right").font(.system(size: 11))
+            Text(name.singleLine).lineLimit(1).truncationMode(.middle).fixedSize(horizontal: compact, vertical: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if ahead == 0 && behind == 0 {
+                    Text("本地记录一致").foregroundStyle(Ink.teal)
+                } else {
+                    if ahead > 0 { Text("↑ 领先 \(ahead)").foregroundStyle(Ink.teal) }
+                    if behind > 0 { Text("↓ 落后 \(behind)").foregroundStyle(Ink.gold) }
+                }
+            }.fixedSize().font(.system(size: 13.5, weight: .semibold)).monospacedDigit()
+        }
+    }
+}
+
+private struct MenuRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(label: configuration.label, pressed: configuration.isPressed)
+    }
+
+    private struct Row: View {
+        let label: ButtonStyleConfiguration.Label
+        let pressed: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            label.background(pressed ? Ink.selected : hovered ? Ink.inset : .clear,
+                             in: RoundedRectangle(cornerRadius: 8))
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
+private struct MenuLink: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+            }.font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.blue)
+                .frame(height: 25).contentShape(Rectangle())
+        }.buttonStyle(.plain).fixedSize()
+    }
+}
+
+private struct MenuChanges: View {
+    let snapshot: GitSnapshot
+    let actions: WindowActions
+
+    var body: some View {
+        let files = snapshot.menuFiles
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                if files.isEmpty {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Ink.teal)
+                }
+                if files.isEmpty {
+                    Text("工作区干净").font(.system(size: 15.5, weight: .semibold))
+                } else {
+                    Text("文件改动").font(.system(size: 15.5, weight: .semibold))
+                    Text("\(snapshot.files.count)").font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(Ink.blue).padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21)
+                        .background(Ink.selected, in: Capsule()).accessibilityLabel("\(snapshot.files.count) 个文件有改动")
+                    if snapshot.conflicts > 0 {
+                        Text("\(snapshot.conflicts) 个冲突").font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Ink.red)
+                    }
+                }
+                Spacer(minLength: 2)
+                if !files.isEmpty {
+                    MenuLink(title: snapshot.files.count > files.count ? "查看全部" : "查看差异") {
+                        actions.overview(snapshot.tree, .changes)
+                    }
+                }
+            }.frame(minHeight: 25).padding(.horizontal, 8)
+            if !files.isEmpty || snapshot.stash > 0 {
+                HStack(spacing: 14) {
+                    if snapshot.staged > 0 { metric("已暂存", snapshot.staged, Ink.teal) }
+                    if snapshot.unstaged > 0 { metric("未暂存", snapshot.unstaged, Ink.gold) }
+                    if snapshot.untracked > 0 { metric("未跟踪", snapshot.untracked, Ink.blue) }
+                    if snapshot.stash > 0 { metric("贮藏", snapshot.stash, Ink.violet) }
+                }.lineLimit(1).padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 4)
+                    .help("改动总数按路径去重，部分暂存的文件同时计入已暂存和未暂存。")
+            }
+            if !files.isEmpty {
+                ForEach(files) { file in
+                    Button { actions.preview(snapshot.tree, .file(file.id)) } label: {
+                        HStack(spacing: 9) {
+                            let icon = file.icon
+                            Image(systemName: icon.name).font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Color(nsColor: icon.tint)).frame(width: 18)
+                            Text(file.displayPath).lineLimit(1).truncationMode(.middle)
+                                .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.main)
+                            Spacer(minLength: 0)
+                            Text(file.description).font(.system(size: 12.5, weight: .medium)).foregroundStyle(file.color)
+                                .lineLimit(1).fixedSize()
+                        }.padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+                    }.buttonStyle(MenuRowStyle()).help(file.displayPath + "\n" + file.description)
+                }
+            }
+        }.padding(.horizontal, 9).padding(.vertical, 11)
+    }
+
+    private func metric(_ name: String, _ number: Int, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(name).font(.system(size: 12.5)).foregroundStyle(Ink.muted)
+            Text("\(number)").font(.system(size: 13.5, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.main)
+        }.accessibilityElement(children: .combine)
     }
 }
 
 private struct RecentCommits: View {
     let snapshot: GitSnapshot
-    let summary: String?
-    let open: () -> Void
+    let summary: VisitSummary?
+    let actions: WindowActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("最近提交").font(.system(size: 15.5, weight: .semibold))
+        let rows = CommitGraph.rows(for: snapshot.commits)
+        let columns = HistoryColumns(width: 382, lanes: rows.first?.batchWidth ?? 1, size: .normal)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                Text("最近提交").font(.system(size: 15.5, weight: .semibold)).fixedSize()
+                if let summary, summary != .first, summary != .noBaseline {
+                    Text(summary.text).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(tone(summary)).help(summary.text)
+                }
                 Spacer(minLength: 0)
-                if let summary { Text(summary).font(Ink.caption).lineLimit(1).help(summary).foregroundStyle(Ink.muted) }
-                Button("提交图", action: open).buttonStyle(.plain).foregroundStyle(Ink.blue)
-            }.padding(.bottom, 3)
-            if snapshot.commits.isEmpty { Text("尚无提交").foregroundStyle(Ink.muted) }
-            ForEach(snapshot.commits) { item in
-                HStack(spacing: 9) {
-                    HashButton(commit: item).fixedSize()
-                    Button(action: open) {
-                        Text(item.subject.singleLine).font(.system(size: 13.5)).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading).help(item.subject).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Text(item.date, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
-                        .font(.system(size: 12.5).monospacedDigit()).foregroundStyle(Ink.muted).fixedSize()
-                        .help(item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))
-                }.frame(height: 25)
+                MenuLink(title: "提交图") { actions.overview(snapshot.tree, .history) }
+            }.padding(.horizontal, 8).padding(.bottom, 4)
+            if rows.isEmpty { Text("尚无提交").foregroundStyle(Ink.muted).padding(.horizontal, 8) }
+            ForEach(rows) { row in
+                let item = row.commit
+                HStack(spacing: 5) {
+                    CommitGraphCell(row: row, isHead: item.hash == snapshot.head, scale: 0.87, columns: columns)
+                    Button { actions.preview(snapshot.tree, .commit(item.hash)) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.subject.singleLine).font(.system(size: 14.5, weight: .medium))
+                                .lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(Ink.main)
+                            HStack(spacing: 6) {
+                                Text(item.author.singleLine).lineLimit(1)
+                                Text("·")
+                                Text(item.date, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+                                    .monospacedDigit().fixedSize()
+                            }.font(.system(size: 12.5)).foregroundStyle(Ink.muted)
+                        }.padding(.horizontal, 5).padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(MenuRowStyle())
+                        .help(item.subject + "\n" + item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))
+                    HashButton(commit: item, pointSize: 12.5).fixedSize().frame(minWidth: 69).padding(.trailing, 8)
+                }
             }
-        }.padding(.horizontal, 15).padding(.vertical, 12)
+        }.padding(.horizontal, 9).padding(.top, 11).padding(.bottom, 12)
+    }
+
+    private func tone(_ summary: VisitSummary) -> Color {
+        switch summary {
+        case .added: Ink.teal
+        case .rewritten, .unavailable: Ink.gold
+        default: Ink.muted
+        }
     }
 }
 
@@ -243,20 +491,32 @@ struct TreeSnippet: View {
     let tree: Worktree
     let relativeTo: String?
     var focused = false
+    var showIcon = true
 
     var body: some View {
         let snapshot = focused ? model.focusedSnapshot(tree).map(WorktreeSummary.init) : model.overviewStatus(tree)
         HStack(spacing: 10) {
-            RepositoryIcon(tree: tree, side: 23)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(tree.relativeName(to: relativeTo)).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                    .truncationMode(.middle)
+            if showIcon { RepositoryIcon(tree: tree, side: 22) }
+            VStack(alignment: .leading, spacing: 4) {
+                let path = tree.relativeName(to: relativeTo)
+                HStack(alignment: .lastTextBaseline, spacing: 6) {
+                    Text(tree.displayName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        .truncationMode(.middle).layoutPriority(1)
+                    if tree.displayName == tree.name.singleLine, path != tree.displayName, let end = path.lastIndex(of: "/") {
+                        Text(path[..<end]).font(.system(size: 12.5)).foregroundStyle(Ink.muted).lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
                 HStack(spacing: 5) {
                     if let problem = model.errors[tree] {
                         Text(problem).foregroundStyle(Ink.red)
                     } else {
-                        Text(tree.kind)
-                        if let snapshot, !tree.isBare { Text("·"); Text(snapshot.branchLabel) }
+                        if let snapshot, !tree.isBare {
+                            Image(systemName: "arrow.triangle.branch").font(.system(size: 11.5))
+                            Text(snapshot.branchLabel)
+                            Text("·")
+                        }
+                        Text(tree.kind).fixedSize()
                     }
                 }.font(Ink.caption).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.middle)
             }
@@ -284,71 +544,111 @@ struct TreeSnippet: View {
     }
 }
 
+/// Each picker owns its selection. Filtering changes only the visible subset.
+@MainActor @Observable
+final class CandidateSelection {
+    private(set) var chosen: Set<Worktree> = []
+    var search = ""
+
+    func reset() { chosen = []; search = "" }
+
+    func update(_ choices: [Worktree]) {
+        chosen.formIntersection(choices)
+        if choices.count <= 6 { search = "" }
+    }
+
+    func matches(_ choices: [Worktree], model: ScopeModel) -> [Worktree] {
+        let query = choices.count > 6 ? search.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        guard !query.isEmpty else { return choices }
+        return choices.filter {
+            $0.root.localizedCaseInsensitiveContains(query) ||
+                model.overviewStatus($0)?.branchLabel.localizedCaseInsensitiveContains(query) == true
+        }
+    }
+
+    func toggle(_ visible: [Worktree]) {
+        if visible.allSatisfy(chosen.contains) { chosen.subtract(visible) }
+        else { chosen.formUnion(visible) }
+    }
+
+    func confirm(_ choices: [Worktree], model: ScopeModel, key: SessionKey) {
+        model.bind(choices.filter(chosen.contains), key: key)
+    }
+}
+
 struct CandidateSelector: View {
     let model: ScopeModel
     let session: LocalSession
     let actions: WindowActions
-    @State private var chosen: Set<Worktree> = []
+    @State var selection = CandidateSelection()
 
     private var choices: [Worktree] {
         model.inPicker ? model.pickerChoices : model.focus.candidates
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let chosen = selection.chosen
+        let visible = selection.matches(choices, model: model)
+        let filtered = visible.count != choices.count
+        let allChecked = !visible.isEmpty && visible.allSatisfy(chosen.contains)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("\(choices.count) 个候选仓库").font(.system(size: 16, weight: .semibold))
+                Text("\(choices.count) 个候选仓库").font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Button(chosen.count == choices.count && !choices.isEmpty ? "取消全选" : "选择整组") {
-                    chosen = chosen.count == choices.count ? [] : Set(choices)
-                }.buttonStyle(.link).disabled(choices.isEmpty)
+                Button(allChecked ? (filtered ? "取消所选结果" : "取消全选") : (filtered ? "全选结果" : "选择整组")) {
+                    selection.toggle(visible)
+                }.buttonStyle(.plain).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.blue)
+                    .disabled(visible.isEmpty)
             }
             if let message = model.pickerWarning ?? (model.focus.phase == .choice ? model.focus.reason : nil) {
                 Text(message).font(.system(size: 13)).foregroundStyle(Ink.muted).lineLimit(4)
                     .help(message).textSelection(.enabled)
             }
+            if choices.count > 6 {
+                ScopeSearch(placeholder: "筛选仓库、路径或分支", query: $selection.search)
+            }
             if choices.isEmpty && model.pickerWarning == nil {
                 ProgressView("正在扫描…").controlSize(.small).frame(maxWidth: .infinity, minHeight: 56)
             } else if !choices.isEmpty {
                 ScrollView {
-                    LazyVStack(spacing: 3) {
-                        ForEach(choices) { tree in
+                    LazyVStack(spacing: 2) {
+                        if visible.isEmpty { Text("没有匹配的仓库").foregroundStyle(Ink.muted).padding(.top, 18) }
+                        ForEach(visible) { tree in
                             let selected = chosen.contains(tree)
                             Button {
-                                if selected { chosen.remove(tree) } else { chosen.insert(tree) }
+                                selection.toggle([tree])
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 17)).foregroundStyle(selected ? Ink.blue : Ink.muted)
-                                    TreeSnippet(model: model, tree: tree, relativeTo: session.cwd)
+                                    TreeSnippet(model: model, tree: tree, relativeTo: session.cwd, showIcon: false)
                                 }
-                                .padding(8).background(Ink.blue.opacity(selected ? 0.11 : 0),
-                                                       in: RoundedRectangle(cornerRadius: 14))
+                                .padding(.horizontal, 9).frame(height: 54)
+                                .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(MenuRowStyle())
                             .accessibilityValue(selected ? "已选择" : "未选择")
                         }
                     }
-                }.frame(height: min(292, CGFloat(choices.count) * 60))
+                }.frame(height: min(278, CGFloat(choices.count) * 56 - 2))
             }
             HStack {
-                Button("添加目录…", action: actions.addCandidate)
-                Button("包含嵌套仓库") { model.openPicker(nested: true) }
+                Button(action: actions.addCandidate) { Label("添加目录…", systemImage: "folder.badge.plus") }
                 Spacer()
-                Button("重新扫描") { model.openPicker() }.buttonStyle(.link)
-            }.buttonStyle(ScopeButtonStyle(compact: true))
+                Button("包含嵌套仓库") { model.openPicker(nested: true) }
+                IconButton("重新扫描", "arrow.clockwise") { model.openPicker() }
+            }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Ink.blue)
             Hairline()
             HStack {
                 Text("仅记住此会话").font(.system(size: 13)).foregroundStyle(Ink.muted)
                 Spacer()
                 Button(chosen.isEmpty ? "确认选择" : "确认选择（\(chosen.count)）") {
-                    model.bind(choices.filter(chosen.contains), key: session.key)
+                    selection.confirm(choices, model: model, key: session.key)
                 }.disabled(chosen.isEmpty).buttonStyle(ScopeButtonStyle(kind: .primary, compact: true)).keyboardShortcut(.defaultAction)
             }
         }
-        .onChange(of: choices, initial: true) { _, list in
-            chosen.formIntersection(list)
-        }
+        .onChange(of: choices, initial: true) { _, list in selection.update(list) }
+        .onDisappear { selection.reset() }
     }
 }

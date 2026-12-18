@@ -172,6 +172,25 @@ final class PresentationTests: XCTestCase {
                             Upstream.unknown.text, Upstream.gone("main").text]).count, 5)
     }
 
+    func testPopoverPrioritizesConflictsAndKeepsOriginalPathsAndPartialChanges() {
+        let repo = Worktree(root: "/unit/test", gitDir: "/unit/test/.git", commonDir: "/unit/test/.git")
+        let regular = FileChange(rawPath: Data("src/一\n二.swift".utf8), index: "M", working: "M")
+        let other = FileChange(rawPath: Data("test.md".utf8), index: ".", working: "D")
+        let untracked = FileChange(rawPath: Data("new".utf8), index: "?", working: "?")
+        let conflicts = (1...5).map { FileChange(rawPath: Data("冲突 \($0)".utf8), index: "U", working: "U") }
+        func snapshot(_ files: [FileChange]) -> GitSnapshot {
+            GitSnapshot(tree: repo, branch: "main", head: nil, upstream: .none, files: files, stash: 0, commits: [])
+        }
+        XCTAssertTrue(snapshot([]).menuFiles.isEmpty)
+        let simple = [regular, other, untracked]
+        XCTAssertEqual(snapshot(simple).menuFiles, simple)
+        XCTAssertEqual(snapshot(simple + conflicts.prefix(1)).menuFiles, [conflicts[0], regular, other])
+        XCTAssertEqual(snapshot(simple + conflicts).menuFiles, Array(conflicts.prefix(3)))
+        XCTAssertEqual(snapshot([regular]).staged, 1)
+        XCTAssertEqual(snapshot([regular]).unstaged, 1)
+        XCTAssertEqual(snapshot([regular]).menuFiles.first?.rawPath, regular.rawPath)
+    }
+
     func testShorteningPreservesDistinctSuffix() {
         let title = "应用服务模块-开发环境-分支甲"
         XCTAssertEqual(title.shortened(to: 7), "应用服…分支甲")

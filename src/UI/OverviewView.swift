@@ -9,7 +9,7 @@ enum RepositoryFilter: String, CaseIterable {
 @MainActor @Observable
 final class BrowserState {
     static let sidebarSplitWidth: CGFloat = 952
-    let history = HistoryReader()
+    var history = HistoryReader()
     var page: DetailPage = .changes
     var search = ""
     var filter: RepositoryFilter = .all
@@ -295,7 +295,8 @@ struct OverviewView: View {
                 case .changes:
                     FileChangesView(snapshot: snapshot, browser: browser, git: model.git, preferences: model.preferences).id(tree.id)
                 case .history:
-                    HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history).id(tree.id + (snapshot.head ?? ""))
+                    HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history)
+                        .id(ObjectIdentifier(browser.history)).id(tree.id + (snapshot.head ?? ""))
                 case .worktrees:
                     RelatedTreesView(model: model, snapshot: snapshot, browser: browser).id(tree.id)
                 }
