@@ -282,6 +282,10 @@ final class ScopeModelTests: XCTestCase {
         model.library.setProject(group)
         model.validated.formUnion(trees)
         model.setOverviewVisible(true)
+        XCTAssertTrue(model.loading.isEmpty)
+        XCTAssertTrue(model.snapshots.isEmpty)
+        model.showingSidebar = true
+        XCTAssertEqual(model.loading.count, 64)
         try await ready { model.loading.isEmpty }
         XCTAssertEqual(model.snapshots.count, 48)
         XCTAssertEqual(model.compactStatus.count, 16)
@@ -297,6 +301,18 @@ final class ScopeModelTests: XCTestCase {
         try await ready { model.snapshots[evicted]?.files.count == 2 }
         XCTAssertEqual(model.browsing, evicted)
         XCTAssertNil(model.compactStatus[evicted])
+        model.showingSidebar = false
+        XCTAssertEqual(model.snapshots.count, 8)
+        XCTAssertEqual(model.compactStatus.count, 56)
+        XCTAssertNotNil(model.snapshots[evicted])
+        model.refreshOverview(force: true)
+        XCTAssertEqual(model.loading, [evicted])
+        model.showingSidebar = true
+        model.refreshOverview(force: true)
+        XCTAssertEqual(model.loading.count, 64)
+        model.showingSidebar = false
+        XCTAssertEqual(model.loading, [evicted])
+        try await ready { model.loading.isEmpty }
         model.removeProject(group)
         XCTAssertTrue(model.compactStatus.isEmpty)
         XCTAssertTrue(model.snapshots.isEmpty)

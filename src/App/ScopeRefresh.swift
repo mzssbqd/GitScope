@@ -83,7 +83,7 @@ extension ScopeModel {
         // Only the menu and the open inspector need complete snapshots. Keep counts
         // and branch labels when dropping the file list so filters stay accurate.
         let keep = Set(focus.targets + (overviewVisible ? [browsing].compactMap { $0 } : []))
-        let limit = overviewVisible ? 48 : 8
+        let limit = overviewVisible && showingSidebar ? 48 : 8
         if snapshots.count > limit || snapshots.values.contains(where: { $0.files.count > 512 && !keep.contains($0.tree) }) {
             let inactive = snapshots.values.filter { !keep.contains($0.tree) }.sorted { $0.readAt > $1.readAt }
             var room = max(0, limit - keep.count)
@@ -152,10 +152,12 @@ extension ScopeModel {
     }
 
     func refreshOverview(force: Bool = false) {
+        guard overviewVisible else { return }
         lastOverview = ProcessInfo.processInfo.systemUptime
         if let browsing, !focus.targets.contains(browsing) {
             request(browsing, priority: true, maxAge: force ? 0 : 8)
         }
+        guard showingSidebar else { return }
         for tree in knownTrees where tree != browsing && !focus.targets.contains(tree) {
             request(tree, priority: false, maxAge: force ? 0 : 30)
         }
@@ -172,16 +174,21 @@ extension ScopeModel {
 
     func setOverviewVisible(_ visible: Bool) {
         overviewVisible = visible
-        if !visible { trimSnapshots() }
         updateWatch()
-        if visible {
-            refreshOverview()
-        } else {
-            for tree in Array(reading.keys) where !focus.targets.contains(tree) && !focus.candidates.contains(tree) {
-                reading.removeValue(forKey: tree)?.cancel()
-                loading.remove(tree)
-                needsReread.remove(tree)
-            }
+        if visible { refreshOverview() }
+        else { releaseListReads() }
+    }
+
+    /// A collapsed list needs no background status queries. Do not interrupt
+    /// an open inspector or previews in the independent session picker.
+    func releaseListReads() {
+        var keep = Set(focus.targets + focus.candidates + pickerChoices)
+        if overviewVisible, let browsing { keep.insert(browsing) }
+        for tree in Array(reading.keys) where !keep.contains(tree) {
+            reading.removeValue(forKey: tree)?.cancel()
+            loading.remove(tree)
+            needsReread.remove(tree)
         }
+        trimSnapshots()
     }
 }

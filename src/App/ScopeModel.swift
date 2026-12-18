@@ -36,6 +36,13 @@ final class ScopeModel {
     var summaries: [Worktree: VisitSummary] = [:]
     var browsing: Worktree?
     var overviewVisible = false
+    var showingSidebar = false {
+        didSet {
+            guard overviewVisible, showingSidebar != oldValue else { return }
+            if showingSidebar { refreshOverview() }
+            else { releaseListReads() }
+        }
+    }
     var settingsPage = 0
     var scanning = false
     var inPicker = false
