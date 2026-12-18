@@ -22,15 +22,30 @@ func draw(_ pixels: Int, file: String) throws {
     canvas.saveGState()
     canvas.setShadow(offset: CGSize(width: 0, height: -14 * factor), blur: 29 * factor, color: rgb(0x081d3b, 0.36))
     canvas.addPath(plate)
-    canvas.setFillColor(rgb(0x164992))
+    canvas.setFillColor(rgb(0x2b5dd0))
     canvas.fillPath()
     canvas.restoreGState()
     canvas.addPath(plate)
     canvas.clip()
     let gradient = CGGradient(colorsSpace: space,
-                              colors: [rgb(0x218af0), rgb(0x1459cd), rgb(0x123888)] as CFArray,
+                              colors: [rgb(0x55c9ff), rgb(0x4175df), rgb(0x3938ac)] as CFArray,
                               locations: [0, 0.52, 1])!
-    canvas.drawLinearGradient(gradient, start: CGPoint(x: 230, y: 935), end: CGPoint(x: 740, y: 100), options: [])
+    canvas.drawLinearGradient(gradient, start: CGPoint(x: 230, y: 935), end: CGPoint(x: 740, y: 100), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    if pixels >= 64 {
+        canvas.setLineWidth(3.25)
+        canvas.setStrokeColor(rgb(0xd1f8ff, 0.14))
+        for i in 0..<16 {
+            let n = Double(i)
+            canvas.move(to: CGPoint(x: 64, y: 268 + n * 17))
+            canvas.addCurve(to: CGPoint(x: 513, y: 224 + n * 12),
+                            control1: CGPoint(x: 256, y: 331 + n * 37),
+                            control2: CGPoint(x: 312, y: 111 + n * 14))
+            canvas.addCurve(to: CGPoint(x: 966, y: 522 + 18 * n),
+                            control1: CGPoint(x: 774, y: 364 + n * 5),
+                            control2: CGPoint(x: 665 + 6 * n, y: 492 + 22 * n))
+            canvas.strokePath()
+        }
+    }
     canvas.addPath(plate)
     canvas.setStrokeColor(rgb(0xffffff, 0.3))
     canvas.setLineWidth(10)
@@ -43,7 +58,7 @@ func draw(_ pixels: Int, file: String) throws {
         canvas.setStrokeColor(color)
         canvas.strokeEllipse(in: rect)
     }
-    let mint = rgb(0x80ffe7), white = rgb(0xffffff)
+    let mint = rgb(0xc3fff4), white = rgb(0xffffff)
     canvas.setShadow(offset: CGSize(width: 0, height: -6 * factor), blur: 9 * factor, color: rgb(0x0c2468, 0.27))
     canvas.setStrokeColor(white)
     canvas.setLineWidth(pixels <= 32 ? 89 : 77)
@@ -64,7 +79,7 @@ func draw(_ pixels: Int, file: String) throws {
         canvas.setFillColor(mint)
         canvas.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
         if pixels >= 64 {
-            canvas.setFillColor(rgb(0x1257b5))
+            canvas.setFillColor(rgb(0x355dd0))
             canvas.fillEllipse(in: CGRect(x: x - 15, y: y - 15, width: 30, height: 30))
         }
     }

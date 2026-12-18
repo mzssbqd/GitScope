@@ -197,6 +197,14 @@ class Client:
         self.stderr.close()
 
 
+def memory(client):
+    data = client.query("memory")
+    return dict(footprintMiB=round(data["footprint"], 2), rssMiB=round(data["rss"], 2),
+                peakRSSMiB=round(data["residentPeak"], 2), cachedFiles=data["cachedFiles"],
+                menuRetained=data["menuRetained"], windowRetained=data["overviewRetained"],
+                historyRows=data["historyRows"])
+
+
 def measure_idle(client, seconds):
     time.sleep(.7)
     client.query("metrics")
@@ -370,13 +378,16 @@ def exercise(executable, fixture, options):
         result.update(revision=client.ready["revision"], startMs=round((time.monotonic() - client.start_time) * 1000, 2))
         assert first["dirty"] == [3] and first["density"] == "紧凑", first
         assert client.query("check")["health"]
+        result["memory"] = {"background": memory(client)}
         result["idle"] = measure_idle(client, options.idle)
+        result["memory"]["backgroundEnd"] = memory(client)
         assert result["idle"]["git"] == 0, result
         print(json.dumps(result, ensure_ascii=False), flush=True)
         result["firstViewMs"] = {}
         shown = client.query("show-popover")
         assert shown["shown"] and shown["transparent"] and shown["height"] > 250, shown
         result["firstViewMs"]["presentPopover"] = round(shown["elapsed"], 2)
+        result["memory"]["popup"] = memory(client)
         fixture.select("/settings")
         inactive = client.wait(lambda r: r["phase"] == "inactive" and r.get("panelHeight", 9999) < shown["height"])
         fixture.select("C")
@@ -386,6 +397,9 @@ def exercise(executable, fixture, options):
         restored = client.wait(lambda r: r.get("panelHeight", 0) == r.get("panelFitting", -1))
         result["popupHeights"] = [shown["height"], inactive["panelHeight"], choice["panelHeight"], restored["panelHeight"]]
         assert client.query("hide-popover")["closed"]
+        time.sleep(.09)
+        result["memory"]["popupClosed"] = memory(client)
+        assert not result["memory"]["popupClosed"]["menuRetained"]
         for command in ["popover", "overview", "history", "related", "settings"]:
             state = client.query(command)
             result["firstViewMs"][command] = round(state["elapsed"], 2)
@@ -400,12 +414,55 @@ def exercise(executable, fixture, options):
                 next_row = client.query("next")
                 assert next_row["selected"] and next_row["row"] == 1, next_row
                 time.sleep(.15)
-                client.wait(lambda r: r.get("patch"))
+                client.wait(lambda r: r.get("numbered") and r.get("inWorktree"))
                 capture(client, options.capture, "partial")
+                client.query("raw-view")
+                client.wait(lambda r: r.get("raw") and r["inWorktree"])
+                client.query("staged")
+                client.wait(lambda r: r.get("raw") and r["inIndex"] and not r["inWorktree"])
+                capture(client, options.capture, "index")
+                client.query("number-view")
+                client.query("unstaged")
+                client.wait(lambda r: r.get("numbered") and r["inWorktree"] and not r["inIndex"])
+                client.query("search-file")
+                client.wait(lambda r: r.get("rows") == 1 and r.get("inWorktree"))
+                client.query("no-file")
+                client.wait(lambda r: r.get("rows") == 0 and not r.get("patch"))
+                client.query("all-files")
+                client.wait(lambda r: r.get("rows") == 3 and r.get("inWorktree"))
+                result["patchControls"] = True
                 assert client.query("next")["selected"]
                 client.wait(lambda r: r.get("patch") is False)
                 capture(client, options.capture, "untracked")
                 assert client.query("next")["selected"]
+            if command == "history":
+                client.wait(lambda r: r.get("commits") == 4 and not r["historyError"])
+                result["memory"]["graph"] = memory(client)
+                client.query("open-head")
+                head = client.wait(lambda r: r.get("historyFiles") == 1 and not r["historyError"])
+                capture(client, options.capture, "detail")
+                client.query("search-history")
+                assert client.query()["historyMatches"] == 2
+                client.query("next-result")
+                assert client.query()["result"] == 1
+                client.query("larger")
+                assert client.query()["readingSize"] == 20
+                client.query("small")
+                client.query("open-next")
+                client.wait(lambda r: r.get("historyFiles") == 1 and r["historySelected"] != head["historySelected"])
+                capture(client, options.capture, "enlarged")
+                client.query("wide")
+                client.query("clear-search")
+                client.query("reset-size")
+                client.query("open-end")
+                client.wait(lambda r: r.get("historyFiles") == 2)
+                client.query("dark")
+                time.sleep(.16)
+                capture(client, options.capture, "dark-graph")
+                client.query("light")
+                client.query("close-detail")
+                assert client.query()["historyFiles"] == -1
+                result["graphControls"] = True
         for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
             client.query(command)
             time.sleep(.18)
@@ -429,6 +486,9 @@ def exercise(executable, fixture, options):
                                       if k in ("samples","maxInterval","p95Interval","over50","over100")}
         client.query("close")
         client.wait(lambda r: not r["loading"])
+        result["memory"]["afterInteractions"] = memory(client)
+        assert not result["memory"]["afterInteractions"]["windowRetained"]
+        assert not result["memory"]["afterInteractions"]["historyRows"]
         assert start_hash == digest(*roots)
         result["readOnly"] = True
         latencies = []
@@ -519,6 +579,7 @@ def exercise(executable, fixture, options):
         result["largeOverviewMs"] = round(launch["elapsed"], 2)
         client.wait(lambda r: r.get("rows") == 5001 and r.get("patch"))
         result["largeRSSMiB"] = round(client.usage()[1], 2)
+        result["memory"]["large"] = memory(client)
         result["largeTimer"] = {k: v for k, v in client.query("metrics").items()
                                  if k in ("samples","maxInterval","p95Interval","over50","over100")}
         # Jump far enough to force table-cell reuse, then verify the large patch reloads.
@@ -547,6 +608,8 @@ def exercise(executable, fixture, options):
         client.query("close")
         fixture.select("A")
         client.target("Aurora", "main")
+        result["memory"]["leftLarge"] = memory(client)
+        assert result["memory"]["leftLarge"]["cachedFiles"] < 5001
         client.query("pin")
         client.target("Aurora")
         fixture.select("C")

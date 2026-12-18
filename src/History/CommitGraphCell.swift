@@ -2,13 +2,15 @@ import SwiftUI
 
 struct CommitGraphCell: View {
     let row: CommitGraphRow
-    @Environment(\.colorScheme) private var scheme
+    var isHead = false
+    var expanded = false
+    var scale: CGFloat = 1
 
     // The extra slot shows a clipped node or an ellipsis. Hidden branches
     // never share a vertical track, which would imply a false ancestry.
-    static let visibleLanes = 5
+    static let visibleLanes = 8
     private var limit: Int { Self.visibleLanes }
-    private var width: CGFloat { 20 + 11 * CGFloat(min(row.batchWidth - 1, limit)) }
+    private var width: CGFloat { 30 + spacing * CGFloat(min(row.batchWidth - 1, limit)) }
     private var merge: Bool { row.commit.parents.count > 1 }
     private var overflow: Bool { max(row.laneCount, row.incomingCount) > limit }
 
@@ -16,7 +18,7 @@ struct CommitGraphCell: View {
         Canvas { context, size in
             let center = size.height / 2
             let node = CGPoint(x: x(row.column), y: center)
-            let radius: CGFloat = merge ? 5 : 4
+            let radius: CGFloat = (merge ? 7 : 5.75) * scale
             let circle = CGRect(x: node.x - radius, y: node.y - radius, width: radius * 2, height: radius * 2)
 
             var tracks = context
@@ -29,7 +31,7 @@ struct CommitGraphCell: View {
             for lane in 0..<min(row.incomingCount, limit + 1) {
                 if lane < limit {
                     let top = CGPoint(x: x(lane), y: 0)
-                    stroke(&tracks, from: top, to: CGPoint(x: top.x, y: center), color: color(lane))
+                    stroke(&tracks, from: top, to: CGPoint(x: top.x, y: center), color: color(row.incomingColor(lane)))
                 }
                 if let target = row.destination(of: lane), min(lane, target) < limit {
                     connect(&tracks, origin: lane, target: target, size: size)
@@ -37,7 +39,7 @@ struct CommitGraphCell: View {
             }
             if row.hasIncoming && row.column >= limit {
                 stroke(&tracks, from: CGPoint(x: size.width - 1.5, y: center * 0.35), to: node,
-                       color: color(row.column), dashed: true)
+                       color: color(row.colorIndex), dashed: true)
             }
             var clipped = false
             for target in row.parentColumns {
@@ -55,12 +57,22 @@ struct CommitGraphCell: View {
                     context.fill(Path(ellipseIn: dot), with: .color(.secondary))
                 }
             }
-            let fill = GraphicsContext.Shading.color(color(row.column))
+            let fill = GraphicsContext.Shading.color(color(row.colorIndex))
+            if isHead || expanded {
+                let halo = Path(ellipseIn: circle.insetBy(dx: -5, dy: -5))
+                context.fill(halo, with: .color(color(row.colorIndex).opacity(0.16)))
+            }
+            context.fill(Path(ellipseIn: circle), with: .color(Ink.paper))
             if merge {
-                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 1.9)
-                context.fill(Path(ellipseIn: circle.insetBy(dx: 3, dy: 3)), with: fill)
+                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2.55)
+                context.fill(Path(ellipseIn: circle.insetBy(dx: 4.1, dy: 4.1)), with: fill)
+            } else if row.commit.parents.isEmpty {
+                context.fill(Path(roundedRect: circle, cornerRadius: 3), with: fill)
             } else {
-                context.fill(Path(ellipseIn: circle), with: fill)
+                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2.65)
+                if isHead || expanded {
+                    context.fill(Path(ellipseIn: circle.insetBy(dx: 2.9, dy: 2.9)), with: fill)
+                }
             }
         }
         .frame(width: width)
@@ -79,17 +91,15 @@ struct CommitGraphCell: View {
         return label
     }
 
-    private func x(_ lane: Int) -> CGFloat { 10 + 11 * CGFloat(min(lane, limit)) }
+    private var spacing: CGFloat { 21 * scale }
+    private func x(_ lane: Int) -> CGFloat { 15 + spacing * CGFloat(min(lane, limit)) }
 
-    private func color(_ lane: Int) -> Color {
-        switch lane % 4 {
-        case 0: return .blue
-        case 1: return scheme == .dark ? Color(red: 0.2, green: 0.85, blue: 0.74)
-                                      : Color(red: 0, green: 0.56, blue: 0.48)
-        case 2: return .indigo
-        default: return scheme == .dark ? .cyan : Color(red: 0, green: 0.49, blue: 0.68)
-        }
-    }
+    private static let colors: [Color] = [
+        Color(nsColor: .scope(0x4166d4, 0x8ba8ff)), Ink.teal, Ink.violet, Ink.gold,
+        Color(nsColor: .scope(0xc23572, 0xff8ac7)), Color(nsColor: .scope(0x087190, 0x6ddceb)),
+        Color(nsColor: .scope(0x51780e, 0xb0d866)), Ink.red
+    ]
+    private func color(_ index: Int) -> Color { Self.colors[index % Self.colors.count] }
 
     private func connect(_ context: inout GraphicsContext, origin: Int, target: Int, size: CGSize,
                          node: Bool = false) {
@@ -98,22 +108,18 @@ struct CommitGraphCell: View {
         let edge = size.width - 1.5
         let start = CGPoint(x: hiddenStart ? edge : x(origin), y: size.height * 0.5)
         let end = CGPoint(x: hiddenEnd ? edge : x(target), y: size.height * (hiddenEnd ? 0.85 : 1))
-        stroke(&context, from: start, to: end, color: color(target),
-               startColor: !node && origin != target ? color(origin) : nil,
+        stroke(&context, from: start, to: end, color: color(row.outgoingColor(target)),
                dashed: hiddenStart || hiddenEnd || row.continuesBeyondPage)
     }
 
     private func stroke(_ context: inout GraphicsContext, from start: CGPoint, to end: CGPoint,
-                        color: Color, startColor: Color? = nil, dashed: Bool = false) {
+                        color: Color, dashed: Bool = false) {
         var line = Path()
         line.move(to: start)
         let middle = (start.y + end.y) / 2
         line.addCurve(to: end, control1: CGPoint(x: start.x, y: middle),
                       control2: CGPoint(x: end.x, y: middle))
-        let shading: GraphicsContext.Shading = startColor.map {
-            .linearGradient(Gradient(colors: [$0, color]), startPoint: start, endPoint: end)
-        } ?? .color(color)
-        context.stroke(line, with: shading,
-                       style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: dashed ? [2.2, 3.5] : []))
+        context.stroke(line, with: .color(color),
+                       style: StrokeStyle(lineWidth: 2.6, lineCap: .round, dash: dashed ? [2.2, 3.5] : []))
     }
 }

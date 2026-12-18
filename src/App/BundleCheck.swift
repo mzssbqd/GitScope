@@ -73,6 +73,21 @@ final class BundleCheck {
                     }
                 case "overview": app.openOverview(model.focus.targets.first, page: .changes)
                 case "history": app.openOverview(model.focus.targets.first, page: .history)
+                case "open-head", "open-next", "open-end":
+                    let graph = app.browser.history
+                    let index = line == "open-head" ? 0 : line == "open-end" ? graph.rows.count - 1 : 1
+                    guard graph.rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
+                    graph.select(graph.rows[index].commit)
+                case "close-detail": app.browser.history.select(nil)
+                case "search-history": app.browser.history.query = "clock"
+                case "search-author": app.browser.history.query = "GitScope Tests"
+                case "next-result": app.browser.history.step(1)
+                case "clear-search": app.browser.history.query = ""
+                case "more-history": app.browser.history.page += 1
+                case "larger": model.preferences.readingSize = .largest
+                case "reset-size":
+                    model.preferences.readingSize = .normal
+                    testDefaults.removeObject(forKey: "readingSize")
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
                 case "settings": model.settingsPage = 0; app.openSettings()
                 case "check-entries-on": app.checkSystemPresence(true)
@@ -82,7 +97,7 @@ final class BundleCheck {
                 case "restore-entries": model.preferences.presence = AppPresence()
                 case "reopen": _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
                 case "clear-entries":
-                    for key in ["showDock", "showMenuBar", "interfaceTheme"] { testDefaults.removeObject(forKey: key) }
+                    for key in ["showDock", "showMenuBar", "interfaceTheme", "readingSize"] { testDefaults.removeObject(forKey: key) }
                     output["cleared"] = testDefaults.object(forKey: "showMenuBar") == nil
                         && testDefaults.object(forKey: "showDock") == nil
                 case "full-density": model.preferences.density = .full
@@ -119,6 +134,13 @@ final class BundleCheck {
                     anchorPanel?.orderOut(nil)
                     anchorPanel = nil
                     output["closed"] = !app.popover.isShown
+                case "raw-view": app.browser.rawPatch = true
+                case "number-view": app.browser.rawPatch = false
+                case "staged": app.browser.cachedPatch = true
+                case "unstaged": app.browser.cachedPatch = false
+                case "search-file": app.browser.fileQuery = "timeLINE"
+                case "no-file": app.browser.fileQuery = "absent-file-921"
+                case "all-files": app.browser.fileQuery = ""
                 case "next", "jump", "first-row":
                     guard let tree = model.browsing, let files = model.snapshots[tree]?.files, !files.isEmpty,
                           let table: NSTableView = child(of: app.overviewWindow?.contentView,
@@ -134,6 +156,7 @@ final class BundleCheck {
                     app.settingsWindow?.close()
                     app.overviewWindow?.close()
                 case "popover":
+                    app.preparePopover()
                     guard let host = app.popover.contentViewController else { throw CocoaError(.coderInvalidValue) }
                     host.view.layoutSubtreeIfNeeded()
                     let size = host.view.fittingSize
@@ -142,6 +165,7 @@ final class BundleCheck {
                     output["popoverWidth"] = size.width
                     output["popoverHeight"] = size.height
                 case "capture":
+                    app.preparePopover()
                     if let host = app.popover.contentViewController {
                         host.view.setFrameSize(host.view.fittingSize)
                         try render(host.view, name: "popover")
@@ -150,6 +174,22 @@ final class BundleCheck {
                         try render(overview, name: "overview")
                     }
                     if let settings = app.settingsWindow?.contentView { try render(settings, name: "settings") }
+                case "memory":
+                    var info = task_vm_info_data_t()
+                    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+                    let code = withUnsafeMutablePointer(to: &info) { p in
+                        p.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                        }
+                    }
+                    guard code == KERN_SUCCESS else { throw CocoaError(.coderInvalidValue) }
+                    output["footprint"] = Double(info.phys_footprint) / 1_048_576
+                    output["rss"] = Double(info.resident_size) / 1_048_576
+                    output["residentPeak"] = Double(info.resident_size_peak) / 1_048_576
+                    output["historyRows"] = app.browser.history.rows.count
+                    output["overviewRetained"] = app.overviewWindow != nil
+                    output["menuRetained"] = app.popover.contentViewController != nil
+                    output["cachedFiles"] = model.snapshots.values.reduce(0) { $0 + $1.files.count }
                 case "metrics":
                     // Finish any pending long interval here. Reset the timestamp too, so
                     // rendering or cold layout before the boundary cannot leak into the next phase.
@@ -200,8 +240,20 @@ final class BundleCheck {
                 output["watching"] = model.watcherWarning == nil
                 output["overview"] = model.overviewVisible && app.overviewWindow?.contentView != nil
                 if model.overviewVisible && line == "inspect" {
-                    let editor: NSTextView? = child(of: app.overviewWindow?.contentView, matching: { !$0.isEditable })
-                    output["patch"] = editor?.string.contains("diff --git") == true
+                    let graph = app.browser.history
+                    output["commits"] = graph.rows.count
+                    output["historyMatches"] = graph.matches.count
+                    output["result"] = graph.position
+                    output["historySelected"] = graph.selected?.shortHash ?? ""
+                    output["historyFiles"] = graph.details?.files.count ?? -1
+                    output["historyError"] = graph.error != nil || graph.detailError != nil
+                    output["readingSize"] = Int(model.preferences.readingSize.title)
+                    let editor: PatchEditor? = child(of: app.overviewWindow?.contentView, matching: { !$0.isEditable })
+                    output["patch"] = editor?.string.isEmpty == false
+                    output["raw"] = editor?.string.contains("diff --git") == true
+                    output["numbered"] = editor?.string.contains("@@") == true && editor?.string.contains("diff --git") == false
+                    output["inWorktree"] = editor?.string.contains("+let limit = 42") == true
+                    output["inIndex"] = editor?.string.contains("+let interval = 400") == true
                     output["rows"] = child(of: app.overviewWindow?.contentView, matching: {
                         (table: NSTableView) in table.delegate is ChangeTable.Coordinator
                     })?.numberOfRows ?? 0

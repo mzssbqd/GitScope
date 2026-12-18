@@ -235,6 +235,23 @@ final class ScopeModelTests: XCTestCase {
         XCTAssertTrue(model.snapshots.isEmpty)
     }
 
+    func testBrowserDoesNotGuessAmbiguousSessionOrOverrideUserInspection() throws {
+        let (model, _, _, _, a, b) = try fixture()
+        defer { model.stop() }
+        let browser = BrowserState()
+        model.library.setProject(ProjectGroup(directory: b.root, trees: [b], nested: false))
+        model.focus = Focus(phase: .choice, mode: .recent, candidates: [a, b])
+        browser.selectInitial(model)
+        XCTAssertNil(model.browsing)
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [a])
+        browser.selectInitial(model)
+        XCTAssertEqual(model.browsing, a)
+        browser.select(b, model: model, page: .history)
+        browser.selectInitial(model)
+        XCTAssertEqual(model.browsing, b)
+        XCTAssertEqual(browser.page, .history)
+    }
+
     func testOverviewKeepsBranchAndConflictCountsWhenFileListsAreEvicted() async throws {
         let (owner, reader, _, _, first, _) = try fixture()
         owner.stop()

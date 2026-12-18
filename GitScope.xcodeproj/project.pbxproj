@@ -27,6 +27,7 @@
 		1FB8163124942A9E0FF72AE4 /* GitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38587D8069C61B67112A4A18 /* GitClient.swift */; };
 		215497E0C51225A0DC1D4EDE /* GitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38587D8069C61B67112A4A18 /* GitClient.swift */; };
 		21C27663569699B688D8AD6B /* Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16AB24F6497502BC6A1B343D /* Presentation.swift */; };
+		257217C85B518BEF2972FA68 /* PatchLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C129399C7BD34C24226DFDF /* PatchLayout.swift */; };
 		2CCDF85B1C51862B75D773CF /* PresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F8721C9BA106A9F78E106F /* PresentationTests.swift */; };
 		3517EBB30FC29A09E20ADF17 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AA7291AE7DA1724BFFF454 /* HistoryView.swift */; };
 		377C501A2BADF16ABA8A4199 /* CommitGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AABB218AFCDD44B86DD0D5B /* CommitGraphTests.swift */; };
@@ -34,6 +35,7 @@
 		3DCF6F2E1FD7051D5F719CA6 /* WorkspaceScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9808957CD78DF26128646175 /* WorkspaceScan.swift */; };
 		499BB3CC2DD764B0F78EC9AD /* GitProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C34BFF22BE1797AAE2AD273D /* GitProcess.swift */; };
 		6208FD25A320338F6CA50228 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D04B9D60E1BBA2068D76A998 /* AppDelegate.swift */; };
+		636F89AB18E5BC20065D3215 /* PatchLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C129399C7BD34C24226DFDF /* PatchLayout.swift */; };
 		639052BFBC07C2EA5FA8C067 /* RepositoryEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E40AF0525EA73DA659B3B35 /* RepositoryEvents.swift */; };
 		649F14478C7E0C619C7EBEF8 /* MetadataDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 131CD1984658FF9364745448 /* MetadataDatabase.swift */; };
 		660DE7F453C58FC86DA6BE62 /* CommitGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 893D1569DA60AA1BA5B42A7C /* CommitGraph.swift */; };
@@ -63,15 +65,18 @@
 		BFC423C7588AF9DF9B8E9235 /* ScopeRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F1191F97A19782BFC7D661 /* ScopeRefresh.swift */; };
 		C58EC4BD99DB4A6CE477309E /* ScopeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6537D6D4A9462E5356FDB1E9 /* ScopeModel.swift */; };
 		C8C65353ABD29B4BA0573715 /* PopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D63112FE50F64E4B1D36C00 /* PopoverView.swift */; };
+		CCFF5B8DEDB5BB7B338E3D58 /* Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7DAAA46BF282BC192965548 /* Style.swift */; };
 		CEB172BF72702FC2E6BCDBBA /* ScopeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6537D6D4A9462E5356FDB1E9 /* ScopeModel.swift */; };
 		D5B490C7B8E9E0F896DF8884 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3959FF9E7BE1C290294E20F6 /* SettingsView.swift */; };
 		D8D4835E33F2938CA881AD0F /* CommitGraphCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2CAC325D8C76CB178498EA /* CommitGraphCell.swift */; };
 		DE77DEB0F0FC311F0A582186 /* RefreshCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8877AF156B27DB69760A4D3 /* RefreshCoordinator.swift */; };
 		DFB15A7CAB9E74CC6425F786 /* GitParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 287E7FA7F5AAAC1ACEDBBE15 /* GitParser.swift */; };
 		E174B58141D12D0FCE2DCC06 /* Entry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0E5B0AB2BB8B1CD0827EE75 /* Entry.swift */; };
+		E445912A6DECCAF0FB7EAD2C /* Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7DAAA46BF282BC192965548 /* Style.swift */; };
 		E4B43FC41F40F9E064CB4B65 /* CommitGraphCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2CAC325D8C76CB178498EA /* CommitGraphCell.swift */; };
 		E7AAB6917760DEE083BF25ED /* DesktopReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F6019B192A80B10B54E2A52 /* DesktopReader.swift */; };
 		EA09AFDCC00700117158680C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A460BAF1ACDF2819058BF0 /* Models.swift */; };
+		EB1C737F616867CB7D6BBD87 /* PatchLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D126F8EF1337EC508B1579EB /* PatchLayoutTests.swift */; };
 		EEAB18CB907E8E12619980D3 /* ScopeModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58EC9576305B80CCF2950DE8 /* ScopeModelTests.swift */; };
 		F0A45190C109D443886DA9A4 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AA7291AE7DA1724BFFF454 /* HistoryView.swift */; };
 		F231AF254B198E107C366485 /* FileChangesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98E1D5F4BE261A59030244F2 /* FileChangesView.swift */; };
@@ -102,6 +107,7 @@
 		5BC998E67082D4F5EF494A12 /* ChangeTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeTable.swift; sourceTree = "<group>"; };
 		61A460BAF1ACDF2819058BF0 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		6537D6D4A9462E5356FDB1E9 /* ScopeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopeModel.swift; sourceTree = "<group>"; };
+		6C129399C7BD34C24226DFDF /* PatchLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchLayout.swift; sourceTree = "<group>"; };
 		6CF17412A72DB2B3E9B4137F /* BundleCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundleCheck.swift; sourceTree = "<group>"; };
 		71F8721C9BA106A9F78E106F /* PresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationTests.swift; sourceTree = "<group>"; };
 		7482D9B0A5DA8D2EE74F73B0 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
@@ -123,8 +129,10 @@
 		C34BFF22BE1797AAE2AD273D /* GitProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitProcess.swift; sourceTree = "<group>"; };
 		CA2D2220C256CCFC5CB23C88 /* GitClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitClientTests.swift; sourceTree = "<group>"; };
 		D04B9D60E1BBA2068D76A998 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		D126F8EF1337EC508B1579EB /* PatchLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchLayoutTests.swift; sourceTree = "<group>"; };
 		D8877AF156B27DB69760A4D3 /* RefreshCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshCoordinator.swift; sourceTree = "<group>"; };
 		D8E065ED734E1F78D20CECED /* GitScope.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = GitScope.icns; sourceTree = "<group>"; };
+		E7DAAA46BF282BC192965548 /* Style.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Style.swift; sourceTree = "<group>"; };
 		E91755141F6EE8E468E6884E /* WorkspaceResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceResolverTests.swift; sourceTree = "<group>"; };
 		FE5BEF6831E068518D0A39DD /* LibraryActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryActions.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -181,9 +189,11 @@
 				98E1D5F4BE261A59030244F2 /* FileChangesView.swift */,
 				08AA7291AE7DA1724BFFF454 /* HistoryView.swift */,
 				3DDCD6AB0CD0847055A6E6B3 /* OverviewView.swift */,
+				6C129399C7BD34C24226DFDF /* PatchLayout.swift */,
 				2D63112FE50F64E4B1D36C00 /* PopoverView.swift */,
 				16AB24F6497502BC6A1B343D /* Presentation.swift */,
 				3959FF9E7BE1C290294E20F6 /* SettingsView.swift */,
+				E7DAAA46BF282BC192965548 /* Style.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -192,6 +202,7 @@
 			isa = PBXGroup;
 			children = (
 				7482D9B0A5DA8D2EE74F73B0 /* LibraryTests.swift */,
+				D126F8EF1337EC508B1579EB /* PatchLayoutTests.swift */,
 				71F8721C9BA106A9F78E106F /* PresentationTests.swift */,
 				C11239CCB65104D103587883 /* RefreshTests.swift */,
 				8E326DE23970DB97A97C0063 /* RepositoryEventsTests.swift */,
@@ -467,6 +478,8 @@
 				649F14478C7E0C619C7EBEF8 /* MetadataDatabase.swift in Sources */,
 				F96053274C25C4F65B8EB7F3 /* Models.swift in Sources */,
 				7F722A5214AD7B6ED1088744 /* OverviewView.swift in Sources */,
+				636F89AB18E5BC20065D3215 /* PatchLayout.swift in Sources */,
+				EB1C737F616867CB7D6BBD87 /* PatchLayoutTests.swift in Sources */,
 				F641BFAD66FCB3185A30905D /* PopoverView.swift in Sources */,
 				0EBD0BC37323C2BD3EE5974A /* Preferences.swift in Sources */,
 				1A52C876CF3D5330BA72BDF5 /* Presentation.swift in Sources */,
@@ -479,6 +492,7 @@
 				EEAB18CB907E8E12619980D3 /* ScopeModelTests.swift in Sources */,
 				B52CF21A7E89F7F758E9FFA6 /* ScopeRefresh.swift in Sources */,
 				8D7DBCFDA4A4B9F933835591 /* SettingsView.swift in Sources */,
+				CCFF5B8DEDB5BB7B338E3D58 /* Style.swift in Sources */,
 				9DC012B306913D01F57573A5 /* VisitSummary.swift in Sources */,
 				8008F3C320BC2EA286B2E2BD /* WorkspaceResolver.swift in Sources */,
 				10A350982B2A79627D8A160B /* WorkspaceResolverTests.swift in Sources */,
@@ -510,6 +524,7 @@
 				02FCE8E99D50B3DE74CCC7EE /* MetadataDatabase.swift in Sources */,
 				EA09AFDCC00700117158680C /* Models.swift in Sources */,
 				8DF604DEB33646928AEA0650 /* OverviewView.swift in Sources */,
+				257217C85B518BEF2972FA68 /* PatchLayout.swift in Sources */,
 				C8C65353ABD29B4BA0573715 /* PopoverView.swift in Sources */,
 				FEFCED072440D5F1B62DD29B /* Preferences.swift in Sources */,
 				21C27663569699B688D8AD6B /* Presentation.swift in Sources */,
@@ -518,6 +533,7 @@
 				C58EC4BD99DB4A6CE477309E /* ScopeModel.swift in Sources */,
 				BFC423C7588AF9DF9B8E9235 /* ScopeRefresh.swift in Sources */,
 				D5B490C7B8E9E0F896DF8884 /* SettingsView.swift in Sources */,
+				E445912A6DECCAF0FB7EAD2C /* Style.swift in Sources */,
 				AB5D43209496F8E6D22BEF75 /* VisitSummary.swift in Sources */,
 				BA6300373732C05DB99A0F16 /* WorkspaceResolver.swift in Sources */,
 				13986526F8F471699B42E05D /* WorkspaceScan.swift in Sources */,

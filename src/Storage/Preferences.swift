@@ -15,6 +15,15 @@ enum InterfaceTheme: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+enum ReadingSize: Int, CaseIterable {
+    case normal, large, largest
+
+    var title: CGFloat { [16, 18, 20][rawValue] }
+    var meta: CGFloat { [13.5, 15, 17][rawValue] }
+    var line: CGFloat { [78, 88, 100][rawValue] }
+    var code: CGFloat { [14, 16, 18][rawValue] }
+}
+
 struct AppPresence: Equatable {
     var menuBar = true
     var dock = true
@@ -41,6 +50,7 @@ final class Preferences {
             onThemeChange?(theme)
         }
     }
+    var readingSize: ReadingSize { didSet { defaults?.set(readingSize.rawValue, forKey: "readingSize") } }
     var density: DisplayDensity { didSet { defaults?.set(density.rawValue, forKey: "density") } }
     var verifyTitle: Bool { didSet { defaults?.set(verifyTitle, forKey: "verifyTitle") } }
     var diagnostics: Bool { didSet { defaults?.set(diagnostics, forKey: "diagnostics") } }
@@ -50,6 +60,7 @@ final class Preferences {
         presence = AppPresence(menuBar: defaults?.object(forKey: "showMenuBar") as? Bool ?? true,
                                dock: defaults?.object(forKey: "showDock") as? Bool ?? true)
         theme = defaults?.string(forKey: "interfaceTheme").flatMap(InterfaceTheme.init) ?? .system
+        readingSize = ReadingSize(rawValue: defaults?.integer(forKey: "readingSize") ?? 0) ?? .normal
         density = defaults?.string(forKey: "density").flatMap(DisplayDensity.init) ?? .compact
         verifyTitle = defaults?.bool(forKey: "verifyTitle") ?? false
         diagnostics = defaults?.object(forKey: "diagnostics") as? Bool ?? true

@@ -198,9 +198,9 @@ struct IconButton: View {
     }
     var body: some View {
         Button(action: action) {
-            Image(systemName: image).font(.system(size: 13, weight: .medium))
-                .frame(width: 26, height: 26)
-                .background(.primary.opacity(hovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+            Image(systemName: image).font(.system(size: 16, weight: .medium))
+                .frame(width: 30, height: 30)
+                .background(.primary.opacity(hovered ? 0.08 : 0), in: Circle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -230,18 +230,23 @@ struct ReadIssue: View {
 struct ChangeCounts: View {
     let value: GitSnapshot
     var body: some View {
-        HStack(spacing: 13) {
-            if value.conflicts > 0 { Text("冲突 \(value.conflicts)").foregroundStyle(.red).bold() }
-            Text("已暂存 \(value.staged)")
-            Text("未暂存 \(value.unstaged)")
-            Text("未跟踪 \(value.untracked)")
-            if value.stash > 0 { Text("贮藏 \(value.stash)") }
+        HStack(spacing: 16) {
+            if value.conflicts > 0 { count("冲突", value.conflicts, Ink.red) }
+            count("已暂存", value.staged, Ink.teal)
+            count("未暂存", value.unstaged, Ink.gold)
+            count("未跟踪", value.untracked, Ink.blue)
         }
-        .font(.callout.monospacedDigit())
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
+        .lineLimit(1).minimumScaleFactor(0.88)
         .help("按路径统计。部分暂存的文件同时计入已暂存和未暂存。")
+    }
+
+    private func count(_ label: String, _ number: Int, _ tone: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(tone).frame(width: 7, height: 7)
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+            Text("\(number)").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(Ink.main)
+        }.accessibilityElement(children: .combine)
     }
 }
 
@@ -250,7 +255,7 @@ struct UpstreamLine: View {
     var body: some View {
         Label(value.text, systemImage: "arrow.up.arrow.down")
             .lineLimit(1).truncationMode(.middle)
-            .font(.callout.monospacedDigit()).help(value.text + " · 仅基于本地跟踪记录")
+            .font(.system(size: 13).monospacedDigit()).help(value.text + " · 仅基于本地跟踪记录")
     }
 }
 
@@ -263,8 +268,8 @@ struct HashButton: View {
             copied = true
         } label: {
             Text(copied ? "已复制" : commit.shortHash)
-                .font(.system(.caption, design: .monospaced).weight(.semibold))
-                .foregroundStyle(copied ? .green : Color.accentColor)
+                .font(Ink.mono.weight(.semibold))
+                .foregroundStyle(copied ? Ink.teal : Ink.blue)
         }.buttonStyle(.plain)
         .help("复制完整哈希 · " + commit.hash)
         .accessibilityLabel("复制提交哈希 " + commit.shortHash)

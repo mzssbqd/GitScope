@@ -19,7 +19,7 @@ private final class MenuHost: NSHostingController<PopoverView> {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private(set) var model: ScopeModel!
     private(set) var item: NSStatusItem!
     private(set) var popover = NSPopover()
@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var settingsWindow: NSWindow?
     private(set) var browser = BrowserState()
     private var lastLabel: MenuLabel?
+    private var collapsedLabel = false
+    private var lastDensity: DisplayDensity?
     private var verification = false
     private var login: LoginController!
     private var menuBarToggle: NSMenuItem?
@@ -83,10 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         popover.behavior = .transient
         popover.animates = false
-        let host = MenuHost(rootView: PopoverView(model: scope, actions: actions))
-        host.noninteractive = verification
-        host.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = host
+        popover.delegate = self
         trackStatus()
         if !verification {
             let workspace = NSWorkspace.shared.notificationCenter
@@ -155,14 +154,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
+        popover.appearance = NSApp.appearance
+        popover.contentViewController?.view.appearance = NSApp.appearance
     }
 
     private func applyPresence(_ value: AppPresence) {
         menuBarToggle?.state = value.menuBar ? .on : .off
         dockToggle?.state = value.dock ? .on : .off
         if !value.menuBar && popover.isShown { popover.performClose(nil) }
+        if value.menuBar { collapsedLabel = false; lastLabel = nil }
         let live = !verification || checkingVisibility
         item.isVisible = live && value.menuBar
+        if live && value.menuBar && item.button?.action != nil { screenLayoutChanged() }
         let desired: NSApplication.ActivationPolicy = live ? (value.dock ? .regular : .accessory) : .prohibited
         guard NSApp.activationPolicy() != desired else { return }
         let front = NSApp.keyWindow
@@ -210,17 +213,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return min(250, max(100, width * 0.16))
     }
 
-    @objc private func screenLayoutChanged() { apply(MenuLabel.compose(model, width: statusWidth)) }
+    @objc private func screenLayoutChanged() {
+        collapsedLabel = false
+        lastLabel = nil
+        apply(MenuLabel.compose(model, width: statusWidth))
+    }
+
+    private func checkMenuSpace() {
+        guard !verification, item.isVisible, let button = item.button, !button.title.isEmpty,
+              let window = button.window, let screen = window.screen, window.frame.width > 0 else { return }
+        // A notched display can retire status items beyond the right "ear".
+        // Never let this transient layout choice overwrite the user's density setting.
+        let boundary = screen.auxiliaryTopRightArea?.minX ?? screen.frame.minX
+        let outside = window.frame.minX < boundary - 1 || window.frame.maxX > screen.frame.maxX + 1
+        guard outside else { return }
+        collapsedLabel = true
+        button.title = ""
+        button.imagePosition = .imageOnly
+    }
 
     private func apply(_ label: MenuLabel) {
+        if lastDensity != model.preferences.density {
+            lastDensity = model.preferences.density
+            collapsedLabel = false
+            lastLabel = nil
+        }
         guard label != lastLabel, let button = item.button else { return }
         lastLabel = label
         let image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: "GitScope")
             ?? NSImage(systemSymbolName: "scope", accessibilityDescription: "GitScope")
         image?.isTemplate = true
         button.image = image
-        button.imagePosition = label.title.isEmpty ? .imageOnly : .imageLeading
-        button.title = label.title.isEmpty ? "" : " " + label.title
+        let title = collapsedLabel ? "" : label.title
+        button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        button.title = title.isEmpty ? "" : " " + title
+        if !title.isEmpty && !verification {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.checkMenuSpace() }
+        }
         button.toolTip = label.help
         button.setAccessibilityLabel("GitScope " + label.title)
         button.setAccessibilityHelp(label.help)
@@ -248,7 +277,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         displayPopover(at: button)
     }
 
+    func preparePopover() {
+        guard popover.contentViewController == nil else { return }
+        let host = MenuHost(rootView: PopoverView(model: model, actions: actions))
+        host.noninteractive = verification
+        host.view.appearance = NSApp.appearance
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        // Release scheduled relative-time labels, scrolling content and the choice list.
+        // Keep a strong reference until AppKit has finished its close callbacks.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !popover.isShown else { return }
+            popover.contentViewController = nil
+            if model.inPicker, !browser.sessionPanel { model.closePicker() }
+        }
+    }
+
     func displayPopover(at anchor: NSView) {
+        preparePopover()
         if let view = popover.contentViewController?.view {
             view.layoutSubtreeIfNeeded()
             popover.contentSize = view.fittingSize
@@ -263,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func chooseDirectory(forSession choosing: Bool) {
         let key = model.focus.session?.key
+        let fromMenu = popover.isShown
         popover.performClose(nil)
         if !choosing { openOverview(nil, page: .changes) }
         if !verification { NSApp.activate() }
@@ -270,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             if choosing {
                 if model.focus.session?.key == key { model.openPicker(manual: path) }
-                if !popover.isShown, let button = item.button {
+                if fromMenu && item.isVisible && !popover.isShown, let button = item.button {
                     displayPopover(at: button)
                 }
             } else { model.addProject(path) }
@@ -279,14 +329,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func openOverview(_ target: Worktree?, page: DetailPage) {
         popover.performClose(nil)
-        if let tree = target ?? model.browsing ?? model.focus.targets.first ?? model.knownTrees.first {
+        if let tree = target ?? model.browsing ?? model.focus.targets.first {
             if target != nil { browser.search = ""; browser.filter = .all }
             browser.select(tree, model: model, page: page)
         }
         if !model.overviewVisible { model.setOverviewVisible(true) }
         if overviewWindow == nil {
-            overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1100, height: 700),
-                                    minimum: NSSize(width: 720, height: 510),
+            overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1160, height: 735),
+                                    minimum: NSSize(width: 760, height: 545),
                                     content: OverviewView(model: model, browser: browser, actions: actions))
         }
         present(overviewWindow)
@@ -296,8 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popover.performClose(nil)
         login.refresh()
         if settingsWindow == nil {
-            settingsWindow = window("GitScope 设置", size: NSSize(width: 610, height: 535),
-                                    minimum: NSSize(width: 570, height: 500),
+            settingsWindow = window("GitScope 设置", size: NSSize(width: 820, height: 640),
+                                    minimum: NSSize(width: 750, height: 530),
                                     content: SettingsView(model: model, login: login, actions: actions))
         }
         present(settingsWindow)
@@ -305,10 +355,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func window<V: View>(_ title: String, size: NSSize, minimum: NSSize, content: V) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = .scope(0xebedf3, 0x11141c)
+        window.tabbingMode = .disallowed
         window.delegate = self
         window.contentMinSize = minimum
         let host = NSHostingController(rootView: content)
@@ -328,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -336,6 +393,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = notification.object as? NSWindow else { return }
         if window === overviewWindow {
             model.setOverviewVisible(false)
+            browser.history.clear()
+            browser.sessionPanel = false
+            overviewWindow = nil
         } else if window === settingsWindow {
             settingsWindow = nil
         }
