@@ -473,7 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
-        window.backgroundColor = .scope(0xf4f6f9, 0x16191f)
+        window.backgroundColor = NSColor(Ink.canvas)
         window.tabbingMode = .disallowed
         window.delegate = self
         window.contentMinSize = minimum

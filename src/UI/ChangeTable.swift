@@ -21,7 +21,7 @@ struct ChangeTable: NSViewRepresentable {
         table.style = .fullWidth
         table.backgroundColor = .clear
         scroll.drawsBackground = false
-        table.rowHeight = 60
+        table.rowHeight = 54
         table.intercellSpacing = NSSize(width: 0, height: 2)
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = false
@@ -102,8 +102,12 @@ struct ChangeTable: NSViewRepresentable {
 private final class ChangeRow: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor.scope(0xe6edff, 0x2c4169).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 14, yRadius: 14).fill()
+        let rect = bounds.insetBy(dx: 8, dy: 0)
+        NSColor(Ink.selected).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        NSColor(Ink.marker).setFill()
+        let bar = NSRect(x: rect.minX, y: rect.midY - 11, width: 3, height: 22)
+        NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
     }
 }
 
@@ -111,15 +115,14 @@ private final class ChangeCell: NSTableCellView {
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let icon = NSImageView()
-    private var tone = NSColor.secondaryLabelColor
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         title.lineBreakMode = .byTruncatingMiddle
-        title.font = .systemFont(ofSize: 14.5, weight: .semibold)
-        title.textColor = .scope(0x15171e, 0xf6f7fa)
+        title.font = .systemFont(ofSize: 14, weight: .medium)
+        title.textColor = NSColor(Ink.main)
         subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.font = .systemFont(ofSize: 12.5, weight: .medium)
+        subtitle.font = .systemFont(ofSize: 12, weight: .regular)
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
         addSubview(icon)
         addSubview(title)
@@ -132,28 +135,21 @@ private final class ChangeCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let width = max(0, bounds.width - 68)
-        title.frame = CGRect(x: 55, y: 9, width: width, height: 20)
-        subtitle.frame = CGRect(x: 55, y: 32, width: width, height: 18)
-        icon.frame = CGRect(x: 20, y: 19, width: 22, height: 22)
+        let width = max(0, bounds.width - 62)
+        title.frame = CGRect(x: 45, y: 6, width: width, height: 20)
+        subtitle.frame = CGRect(x: 45, y: 28, width: width, height: 18)
+        icon.frame = CGRect(x: 17, y: 15, width: 22, height: 22)
     }
 
     override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        tone.withAlphaComponent(0.105).setFill()
-        NSBezierPath(roundedRect: CGRect(x: 14, y: 13, width: 34, height: 34), xRadius: 11, yRadius: 11).fill()
-    }
 
     func show(_ file: FileChange) {
         let path = file.displayPath
         title.stringValue = path
         subtitle.stringValue = (file.submodule == nil ? "" : "子模块 · ") + file.description
         let symbol = file.icon
-        tone = symbol.tint
         icon.image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)
-        icon.contentTintColor = tone
+        icon.contentTintColor = symbol.tint
         subtitle.textColor = NSColor(file.color)
         needsDisplay = true
         toolTip = path
@@ -163,13 +159,13 @@ private final class ChangeCell: NSTableCellView {
 
 extension FileChange {
     var icon: (name: String, tint: NSColor) {
-        if conflict { return ("exclamationmark.triangle.fill", .scope(0xbf2d46, 0xff91a7)) }
-        if submodule != nil { return ("shippingbox.fill", .scope(0x7941ba, 0xc9a2ff)) }
+        if conflict { return ("exclamationmark.triangle.fill", NSColor(Ink.red)) }
+        if submodule != nil { return ("shippingbox.fill", NSColor(Ink.violet)) }
         switch (path as NSString).pathExtension.lowercased() {
         case "swift": return ("swift", .scope(0xcb4709, 0xffad6b))
-        case "png", "jpg", "gif", "svg", "webp": return ("photo", .scope(0x007457, 0x5cdebb))
-        case "md", "txt", "rst": return ("doc.richtext", .scope(0x305ac9, 0x94b4ff))
-        default: return ("chevron.left.forwardslash.chevron.right", .scope(0x7644ba, 0xc9a2ff))
+        case "png", "jpg", "gif", "svg", "webp": return ("photo", NSColor(Ink.teal))
+        case "md", "txt", "rst": return ("doc.richtext", NSColor(Ink.muted))
+        default: return ("chevron.left.forwardslash.chevron.right", NSColor(Ink.muted))
         }
     }
 }

@@ -83,7 +83,7 @@ struct FileChangesView: View {
                     } else {
                         HStack(spacing: 0) {
                             files(compact: false)
-                                .frame(width: min(310, max(228, proxy.size.width * 0.276)))
+                                .frame(width: min(300, max(228, proxy.size.width * 0.25)))
                                 .background(Ink.sidebar)
                             Hairline(vertical: true)
                             diff.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -135,8 +135,7 @@ struct FileChangesView: View {
                     Text("\(items.count)").font(Ink.caption).monospacedDigit()
                         .foregroundStyle(Ink.muted).fixedSize().help("当前列表的改动文件数")
                 }
-            }.padding(.horizontal, 13).frame(height: 57)
-            Hairline()
+            }.padding(.horizontal, 13).frame(height: 52)
             if items.isEmpty {
                 if completed == query {
                     Text("没有匹配的文件").font(.system(size: 14)).foregroundStyle(Ink.muted)
@@ -147,7 +146,7 @@ struct FileChangesView: View {
                             selection: browser.selectedFile, compact: compact) { change in
                     browser.selectedFile = change.id
                     browser.compactDetail = compact
-                }.padding(.vertical, 6)
+                }.padding(.bottom, 6)
             }
         }
     }
@@ -233,7 +232,7 @@ private struct DiffPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                Text(change.displayPath).font(.system(size: 15.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Text(change.displayPath).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled).help(change.displayPath)
                 Spacer(minLength: 0)
                 if partial {
@@ -250,14 +249,14 @@ private struct DiffPane: View {
                     Hairline(vertical: true).frame(height: 19).padding(.horizontal, 3)
                     controls(patch, expanded: false)
                 }
-            }.padding(.horizontal, 16).frame(height: 57)
+            }.padding(.horizontal, 16).frame(height: 52)
             Hairline()
             switch content {
             case nil:
                 ProgressView("正在读取差异…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .notice(let message):
                 VStack(spacing: 14) {
-                    Image(systemName: "doc.text.magnifyingglass").font(.system(size: 34)).foregroundStyle(Ink.blue)
+                    Image(systemName: "doc.text.magnifyingglass").font(.system(size: 34)).foregroundStyle(Ink.accent)
                     Text(message).font(.system(size: 14)).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .patch(let patch):
@@ -296,13 +295,13 @@ private struct DiffPane: View {
             if patch.layout.hasHunks {
                 Button(raw ? "行号视图" : "原文") {
                     browser.rawPatch.toggle()
-                }.buttonStyle(.plain).foregroundStyle(Ink.blue).fixedSize().help(raw ? "查看前后行号和增删" : "查看原始补丁")
+                }.buttonStyle(.plain).foregroundStyle(Ink.muted).fixedSize().help(raw ? "查看前后行号和增删" : "查看原始补丁")
             }
             ReadingSizeControl(preferences: preferences)
             IconButton(patch.truncated ? "复制当前已读取的原文" : "复制原始补丁", copied ? "checkmark" : "doc.on.doc") {
                 SystemAction.copy(patch.pages.joined())
                 copied = true
-            }.foregroundStyle(copied ? Ink.teal : Ink.blue)
+            }.foregroundStyle(copied ? Ink.teal : Ink.muted)
         }
     }
 
@@ -365,7 +364,7 @@ private struct DiffTextView: NSViewRepresentable {
         editor.isHorizontallyResizable = true
         editor.isVerticallyResizable = true
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.textContainerInset = NSSize(width: 10, height: 12)
+        editor.textContainerInset = NSSize(width: 12, height: 12)
         editor.textContainer?.widthTracksTextView = false
         editor.textContainer?.containerSize = editor.maxSize
         editor.layoutManager?.allowsNonContiguousLayout = true
@@ -384,11 +383,11 @@ private struct DiffTextView: NSViewRepresentable {
         editor.size = size
         editor.scheme = scheme
         let format = NSMutableParagraphStyle()
-        format.minimumLineHeight = size.code + 8
+        format.minimumLineHeight = size.code + 10
         format.lineBreakMode = .byClipping
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: size.code, weight: .regular),
-            .foregroundColor: NSColor.scope(0x1c2432, 0xe8edf7), .paragraphStyle: format
+            .foregroundColor: NSColor(Ink.main), .paragraphStyle: format
         ]
         let value: NSAttributedString
         if raw {
@@ -405,35 +404,49 @@ private struct DiffTextView: NSViewRepresentable {
         let start = page * Self.pageLength
         let lines = patch.layout.lines[start..<min(patch.layout.lines.count, start + Self.pageLength)]
         let width = max(2, String(lines.map { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0).count)
-        let lineColor = NSColor.scope(0x5c6576, 0xb3bdd4)
-        let plus = NSColor.scope(0xdff7eb, 0x153e33)
-        let minus = NSColor.scope(0xffe6ea, 0x552730)
-        let hunk = NSColor.scope(0xe8efff, 0x283b5b)
+        let lineColor = NSColor(Ink.subtle)
+        let plus = NSColor.scope(0xe2f5e9, 0x1a392c)
+        let minus = NSColor.scope(0xffe8e4, 0x48272a)
+        let hunk = NSColor(Ink.inset)
         func column(_ n: Int?) -> String {
             let label = n.map(String.init) ?? ""
             return String(repeating: " ", count: max(0, width - label.count)) + label
         }
+        let addedGutter = NSColor.scope(0xc6ead3, 0x224c39)
+        let removedGutter = NSColor.scope(0xffd5ce, 0x5b3034)
         for line in lines {
             var style = attrs
-            let prefix: String
             switch line.kind {
             case .header: continue
             case .hunk:
-                style[.foregroundColor] = NSColor.scope(0x305ac9, 0xaec9ff)
+                style[.foregroundColor] = NSColor(Ink.muted)
                 style[.backgroundColor] = hunk
-                prefix = ""
             case .note:
                 style[.foregroundColor] = lineColor
-                prefix = ""
-            default:
-                if line.kind == .added { style[.backgroundColor] = plus }
-                if line.kind == .removed { style[.backgroundColor] = minus }
-                prefix = column(line.oldNumber) + "  " + column(line.newNumber) + "  "
-            }
-            if !prefix.isEmpty {
-                var muted = style
-                muted[.foregroundColor] = lineColor
-                result.append(NSAttributedString(string: prefix, attributes: muted))
+            case .added, .removed, .context:
+                var gutter = attrs
+                if line.kind == .added {
+                    style[.backgroundColor] = plus
+                    gutter[.backgroundColor] = addedGutter
+                    gutter[.foregroundColor] = NSColor(Ink.teal)
+                } else if line.kind == .removed {
+                    style[.backgroundColor] = minus
+                    gutter[.backgroundColor] = removedGutter
+                    gutter[.foregroundColor] = NSColor(Ink.red)
+                } else {
+                    gutter[.backgroundColor] = NSColor(Ink.sidebar)
+                    gutter[.foregroundColor] = lineColor
+                }
+                let prefix = " " + column(line.oldNumber) + "  " + column(line.newNumber) + "  "
+                result.append(NSAttributedString(string: prefix, attributes: gutter))
+                // Keep the patch text intact. Git's one-byte marker belongs visually to the gutter.
+                let marker = result.length
+                result.append(NSAttributedString(string: line.text + "\n", attributes: style))
+                if !line.text.isEmpty {
+                    gutter[.kern] = size.code * 0.75
+                    result.addAttributes(gutter, range: NSRange(location: marker, length: 1))
+                }
+                continue
             }
             result.append(NSAttributedString(string: line.text + "\n", attributes: style))
         }

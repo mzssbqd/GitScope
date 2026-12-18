@@ -20,7 +20,7 @@ enum ReadingSize: Int, CaseIterable {
 
     var title: CGFloat { [16, 18, 20][rawValue] }
     var meta: CGFloat { [13.5, 15, 17][rawValue] }
-    var line: CGFloat { [78, 88, 100][rawValue] }
+    var line: CGFloat { [66, 76, 88][rawValue] }
     var code: CGFloat { [14, 16, 18][rawValue] }
 }
 

@@ -31,7 +31,7 @@ struct SettingsView: View {
                             Spacer(minLength: 0)
                         }
                         .font(.system(size: 14.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Ink.blue : Ink.main)
+                        .foregroundStyle(selected ? Ink.accent : Ink.main)
                         .padding(.horizontal, 12).frame(height: 38)
                         .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
@@ -61,7 +61,7 @@ struct SettingsView: View {
             }.padding(.horizontal, 16)
         }
         .background(Ink.canvas).foregroundStyle(Ink.main)
-        .frame(minWidth: 740, minHeight: 510).ignoresSafeArea().tint(Ink.blue)
+        .frame(minWidth: 740, minHeight: 510).ignoresSafeArea().tint(Ink.accent)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
         }
@@ -73,10 +73,10 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 13) {
                 settingGroup("应用入口") {
                     SettingsSwitch(title: "在菜单栏显示", detail: "从屏幕顶部查看分支、改动与最近提交",
-                                   icon: "menubar.rectangle", tint: Ink.teal, value: $preferences.presence.menuBar)
+                                   icon: "menubar.rectangle", value: $preferences.presence.menuBar)
                     Hairline()
                     SettingsSwitch(title: "在扩展坞显示", detail: "点击 Dock 图标打开主窗口，右键可进入设置",
-                                   icon: "dock.rectangle", tint: Ink.blue, value: $preferences.presence.dock)
+                                   icon: "dock.rectangle", value: $preferences.presence.dock)
                     if preferences.presence.bothHidden {
                         Hairline()
                         HStack {
@@ -140,7 +140,7 @@ struct SettingsView: View {
                     }.padding(.horizontal, 15).padding(.vertical, 10)
                     Hairline()
                     SettingsSwitch(title: "核对 Codex 窗口标题", detail: "标题与唯一会话名匹配时显示“当前会话”，需要辅助功能权限。",
-                                   icon: "macwindow", tint: Ink.teal, value: $preferences.verifyTitle)
+                                   icon: "macwindow", value: $preferences.verifyTitle)
                         .onChange(of: preferences.verifyTitle) { _, _ in model.poll(refresh: true) }
                     if preferences.verifyTitle && model.windowInfo?.trusted != true {
                         HStack {
@@ -155,7 +155,7 @@ struct SettingsView: View {
                     }
                     Hairline()
                     SettingsSwitch(title: "登录 Mac 时启动", detail: "登录后在后台运行 GitScope", icon: "power",
-                                   tint: Ink.blue, value: Binding(get: { login.enabled }, set: { enabled in
+                                   value: Binding(get: { login.enabled }, set: { enabled in
                         Task { await login.set(enabled) }
                     })).disabled(login.changing)
                     if let error = login.error { ReadIssue(message: error).font(.callout).padding(12) }
@@ -174,7 +174,7 @@ struct SettingsView: View {
             Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Ink.main).padding(.leading, 14)
             VStack(alignment: .leading, spacing: 0) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .island(radius: 12)
+                .island()
         }
     }
 
@@ -342,7 +342,7 @@ struct SettingsView: View {
                 }
                 Text("最近 100 条仅保存在内存中。首次读取耗时从发现路由起算，不含客户端写入延迟。")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            }.padding(17).island(radius: 12)
+            }.padding(17).island()
             VStack(spacing: 0) {
                 eventRow(nil).foregroundStyle(Ink.muted).background(Ink.inset)
                 Hairline()
@@ -357,7 +357,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-            }.island(radius: 12)
+            }.island()
             Text("自然切换本地会话后，可核对匿名会话和工作树编号。自检只反映检查时的结果。")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 8)
         }.padding(.bottom, 14)
@@ -384,11 +384,10 @@ private struct SettingsSwitch: View {
     let title: String
     let detail: String
     let icon: String
-    let tint: Color
     @Binding var value: Bool
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(tint)
+            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Ink.main)
@@ -423,7 +422,7 @@ final class SettingsSwitchButton: NSButton {
     }
     override func draw(_ dirtyRect: NSRect) {
         let on = state == .on
-        let tint = on ? NSColor.scope(0x4168d7, 0x426ad7) : .scope(0x969eac, 0x656e7e)
+        let tint = on ? NSColor(Ink.marker) : .scope(0x969591, 0x656561)
         tint.withAlphaComponent(isEnabled ? (isHighlighted ? 0.83 : 1) : 0.46).setFill()
         drawFocusRingMask()
         let side = bounds.height - 5

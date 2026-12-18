@@ -164,7 +164,7 @@ struct HistoryView: View {
                 HStack(spacing: 5) {
                     Text(reader.allLocal ? "全部本地分支" : "当前 HEAD")
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.blue)
+                }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main)
                     .frame(height: 32)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("选择图中包含的提交范围 · 刷新后更新分支")
@@ -183,7 +183,7 @@ struct HistoryView: View {
                 }.disabled(reader.matches.count < 2)
             }
             ReadingSizeControl(preferences: preferences)
-        }.padding(.horizontal, 19).frame(height: 57)
+        }.padding(.horizontal, 19).frame(height: 52)
     }
 
     private func graph(columns: HistoryColumns) -> some View {
@@ -239,16 +239,16 @@ private struct CommitRow: View {
     }
 
     private var title: some View {
-        Text(subject).font(.system(size: size.title, weight: .semibold))
+        Text(subject).font(.system(size: size.title, weight: .medium))
             .foregroundStyle(Ink.main).lineLimit(1).truncationMode(.tail)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).help(subject)
     }
 
     @ViewBuilder private var headBadge: some View {
         if head {
-            Text("HEAD").font(.system(size: size.meta - 1, weight: .bold, design: .rounded))
-                .foregroundStyle(.white).padding(.horizontal, 8).frame(height: size.meta + 9)
-                .background(Ink.focus, in: Capsule()).fixedSize()
+            Text("HEAD").font(.system(size: size.meta - 1, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Ink.paper).padding(.horizontal, 7).frame(height: size.meta + 9)
+                .background(Ink.main, in: RoundedRectangle(cornerRadius: 5)).fixedSize()
         }
     }
 
@@ -260,7 +260,7 @@ private struct CommitRow: View {
                 .help(commit.refs.joined(separator: "\n"))
             if commit.refs.count > 1 {
                 Text("+\(commit.refs.count - 1)")
-                    .font(.system(size: size.meta, weight: .medium)).foregroundStyle(Ink.blue).fixedSize()
+                    .font(.system(size: size.meta, weight: .medium)).foregroundStyle(Ink.accent).fixedSize()
                     .help(commit.refs.joined(separator: "\n"))
             }
         }
@@ -278,8 +278,8 @@ private struct CommitRow: View {
     private var metadata: some View {
         HStack(spacing: 10) {
             Button { SystemAction.copy(commit.hash) } label: {
-                Text(commit.shortHash).font(.system(size: size.meta, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Ink.blue)
+                Text(commit.shortHash).font(.system(size: size.meta, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Ink.muted)
             }.buttonStyle(.plain).fixedSize().help("复制完整哈希 · " + commit.hash)
             Text(commit.author.singleLine).lineLimit(1).help(commit.author)
             if !stacked { relation }
@@ -298,7 +298,7 @@ private struct CommitRow: View {
     var body: some View {
         HStack(spacing: 12) {
             CommitGraphCell(row: row, isHead: head, expanded: selected, scale: size.title / 16, columns: columns)
-            VStack(alignment: .leading, spacing: stacked ? 6 : 8) {
+            VStack(alignment: .leading, spacing: 5) {
                 if stacked {
                     title
                     HStack(spacing: 7) {
@@ -309,9 +309,9 @@ private struct CommitRow: View {
                     }.font(.system(size: size.meta))
                 } else {
                     HStack(spacing: 8) {
-                        headBadge
                         title
                         references
+                        headBadge
                     }
                 }
                 metadata
@@ -319,7 +319,7 @@ private struct CommitRow: View {
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .overlay(alignment: .bottom) { Hairline() }
             Image(systemName: selected ? "chevron.down" : "chevron.right")
-                .foregroundStyle(selected ? Ink.blue : Ink.subtle).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? Ink.accent : hovered ? Ink.main : Ink.subtle.opacity(0.65)).font(.system(size: 12, weight: .semibold))
                 .frame(width: 12)
         }
         .padding(.horizontal, 17).frame(height: size.line + (stacked ? size.meta + 8 : 0))
@@ -346,7 +346,7 @@ private struct ReferenceLabel: View {
             Image(systemName: tag ? "tag.fill" : remote ? "cloud" : "arrow.triangle.branch")
             Text(name).lineLimit(1).truncationMode(.middle)
         }.font(.system(size: meta, weight: .medium)).foregroundStyle(color)
-            .padding(.horizontal, 9).frame(height: meta + 12).background(color.opacity(0.1), in: Capsule())
+            .padding(.horizontal, 7).frame(height: meta + 9).background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
             .help(ref)
     }
 }
@@ -368,12 +368,12 @@ private struct CommitInspector: View {
                 HashButton(commit: commit, pointSize: size.meta)
                 Spacer(minLength: 0)
                 IconButton("关闭提交详情", "xmark") { reader.select(nil) }.foregroundStyle(Ink.muted)
-            }.padding(.horizontal, 17).frame(height: 57)
+            }.padding(.horizontal, 17).frame(height: 52)
             Hairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(commit.subject.isEmpty ? "（无提交标题）" : commit.subject)
-                        .font(.system(size: size.title, weight: .semibold)).textSelection(.enabled)
+                        .font(.system(size: size.title, weight: .medium)).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) { authorAndDate }.fixedSize()
@@ -397,7 +397,7 @@ private struct CommitInspector: View {
                                     Button { SystemAction.copy(parent) } label: {
                                         Text(String(parent.prefix(8)))
                                             .font(.system(size: size.meta, weight: .medium, design: .monospaced))
-                                    }.buttonStyle(.plain).foregroundStyle(Ink.blue).help("复制父提交哈希 · " + parent)
+                                    }.buttonStyle(.plain).foregroundStyle(Ink.accent).help("复制父提交哈希 · " + parent)
                                 }
                             }
                         }
@@ -428,7 +428,7 @@ private struct CommitInspector: View {
                                 let path = (file.originalPath.map { $0.singleLine + " → " } ?? "") + file.path.singleLine
                                 Hairline()
                                 HStack(spacing: 9) {
-                                    Image(systemName: "doc.text").foregroundStyle(Ink.blue)
+                                    Image(systemName: "doc.text").foregroundStyle(Ink.muted)
                                     Text(path).lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
                                     Spacer(minLength: 0)
                                     if let added = file.additions, let removed = file.deletions {
@@ -491,7 +491,7 @@ struct RelatedTreesView: View {
                 Text("\(rows.count) 个工作树").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
-            }.padding(.horizontal, 19).frame(height: 57)
+            }.padding(.horizontal, 19).frame(height: 52)
             Hairline()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -532,7 +532,7 @@ struct RelatedTreesView: View {
 
     private func entry(_ row: TreeListing) -> some View {
         let current = samePath(row.path, snapshot.tree.root)
-        let tone = row.prunable ? Ink.red : current ? Ink.blue : Ink.teal
+        let tone = row.prunable ? Ink.red : current ? Ink.accent : Ink.teal
         return HStack(spacing: 14) {
             Image(systemName: row.prunable ? "exclamationmark.triangle" : row.locked ? "lock" : "arrow.triangle.branch")
                 .font(.system(size: 19, weight: .semibold)).foregroundStyle(tone)
@@ -543,7 +543,7 @@ struct RelatedTreesView: View {
                         .font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     if let hash = row.head {
                         Button(String(hash.prefix(8))) { SystemAction.copy(hash) }
-                            .font(Ink.mono).buttonStyle(.plain).foregroundStyle(Ink.blue).help("复制完整哈希 · " + hash)
+                            .font(Ink.mono).buttonStyle(.plain).foregroundStyle(Ink.accent).help("复制完整哈希 · " + hash)
                     }
                     if row.locked { ScopeBadge(text: "已锁定", color: Ink.gold) }
                     if row.prunable { ScopeBadge(text: "路径已失效", color: Ink.red) }

@@ -194,9 +194,9 @@ struct IconButton: View {
     }
     var body: some View {
         Button(action: action) {
-            Image(systemName: image).font(.system(size: 16, weight: .medium))
+            Image(systemName: image).font(.system(size: 15, weight: .regular))
                 .frame(width: 30, height: 30)
-                .background(.primary.opacity(hovered ? 0.08 : 0), in: Circle())
+                .background(.primary.opacity(hovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -242,8 +242,8 @@ struct HashButton: View {
             copied = true
         } label: {
             Text(copied ? "已复制" : commit.shortHash)
-                .font(.system(size: pointSize, weight: .semibold, design: .monospaced))
-                .foregroundStyle(copied ? Ink.teal : Ink.blue)
+                .font(.system(size: pointSize, weight: .medium, design: .monospaced))
+                .foregroundStyle(copied ? Ink.teal : Ink.muted)
         }.buttonStyle(.plain)
         .help("复制完整哈希 · " + commit.hash)
         .accessibilityLabel("复制提交哈希 " + commit.shortHash)

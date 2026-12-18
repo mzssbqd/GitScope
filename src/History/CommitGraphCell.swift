@@ -40,7 +40,7 @@ struct CommitGraphCell: View {
         Canvas { context, size in
             let center = size.height / 2
             let node = CGPoint(x: x(row.column), y: center)
-            let radius: CGFloat = (merge ? 7 : 5.75) * scale
+            let radius: CGFloat = (merge ? 6.5 : 5) * scale
             let circle = CGRect(x: node.x - radius, y: node.y - radius, width: radius * 2, height: radius * 2)
 
             var tracks = context
@@ -81,19 +81,19 @@ struct CommitGraphCell: View {
             }
             let fill = GraphicsContext.Shading.color(color(row.colorIndex))
             if isHead || expanded {
-                let halo = Path(ellipseIn: circle.insetBy(dx: -5, dy: -5))
+                let halo = Path(ellipseIn: circle.insetBy(dx: -4, dy: -4))
                 context.fill(halo, with: .color(color(row.colorIndex).opacity(0.16)))
             }
             context.fill(Path(ellipseIn: circle), with: .color(Ink.paper))
             if merge {
-                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2.55)
+                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2)
                 context.fill(Path(ellipseIn: circle.insetBy(dx: 4.1, dy: 4.1)), with: fill)
             } else if row.commit.parents.isEmpty {
                 context.fill(Path(roundedRect: circle, cornerRadius: 3), with: fill)
             } else {
-                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2.65)
+                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2)
                 if isHead || expanded {
-                    context.fill(Path(ellipseIn: circle.insetBy(dx: 2.9, dy: 2.9)), with: fill)
+                    context.fill(Path(ellipseIn: circle.insetBy(dx: 1.8, dy: 1.8)), with: fill)
                 }
             }
         }
@@ -116,8 +116,8 @@ struct CommitGraphCell: View {
     private func x(_ lane: Int) -> CGFloat { 15 + columns.spacing * CGFloat(min(lane, limit)) }
 
     private static let colors: [Color] = [
-        Color(nsColor: .scope(0x4166d4, 0x8ba8ff)), Ink.teal, Ink.violet, Ink.gold,
-        Color(nsColor: .scope(0xc23572, 0xff8ac7)), Color(nsColor: .scope(0x087190, 0x6ddceb)),
+        Ink.marker, Ink.teal, Ink.violet, Ink.gold,
+        Color(nsColor: .scope(0xc23572, 0xff8ac7)), Color(nsColor: .scope(0x73594f, 0xd8b19b)),
         Color(nsColor: .scope(0x51780e, 0xb0d866)), Ink.red
     ]
     private func color(_ index: Int) -> Color { Self.colors[index % Self.colors.count] }
@@ -141,6 +141,6 @@ struct CommitGraphCell: View {
         line.addCurve(to: end, control1: CGPoint(x: start.x, y: middle),
                       control2: CGPoint(x: end.x, y: middle))
         context.stroke(line, with: .color(color),
-                       style: StrokeStyle(lineWidth: 2.6, lineCap: .round, dash: dashed ? [2.2, 3.5] : []))
+                       style: StrokeStyle(lineWidth: 1.9, lineCap: .round, dash: dashed ? [2.2, 3.5] : []))
     }
 }

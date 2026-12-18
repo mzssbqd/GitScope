@@ -110,8 +110,8 @@ final class PresentationTests: XCTestCase {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             var samples: [[CGFloat]] = []
             try XCTUnwrap(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
-                for color in [Ink.paper, Ink.inset, Ink.selected, Ink.main, Ink.muted, Ink.blue,
-                              Ink.teal, Ink.gold, Ink.violet, Ink.focus] {
+                for color in [Ink.paper, Ink.inset, Ink.selected, Ink.main, Ink.muted, Ink.accent,
+                              Ink.teal, Ink.gold, Ink.violet, Ink.red] {
                     guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { continue }
                     samples.append([rgb.redComponent, rgb.greenComponent, rgb.blueComponent])
                 }
@@ -132,10 +132,9 @@ final class PresentationTests: XCTestCase {
                                             "\(appearance) text \(text) on \(background)")
             }
             for bg in [paper, samples[1], samples[2], overlay(gold, paper, alpha: 0.13)] {
-                for text in samples[3...8] { check(text, over: bg) }
+                for text in samples[3...] { check(text, over: bg) }
                 for ref in samples[6...8] { check(ref, over: overlay(ref, bg, alpha: 0.1)) }
             }
-            check([1, 1, 1], over: samples[9])
         }
     }
 

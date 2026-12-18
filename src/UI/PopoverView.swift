@@ -47,13 +47,15 @@ struct PopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                session
-                if let tree = single { identity(tree, snapshot: model.focusedSnapshot(tree)) }
+            if let tree = single {
+                HStack(spacing: 12) {
+                    ScopeMark(side: 30).frame(width: 46, height: 46)
+                        .background(Ink.graphite, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    identity(tree, snapshot: model.focusedSnapshot(tree))
+                }
+                .padding(.horizontal, 17).padding(.top, 16).padding(.bottom, 12)
             }
-            .padding(.horizontal, 17).padding(.vertical, 11)
-            .background(LinearGradient(colors: [Ink.selected.opacity(0.85), Ink.sidebar],
-                                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            session.padding(.horizontal, 17).padding(.vertical, 8).background(Ink.sidebar)
             Hairline()
             if let active = model.focus.session, model.inPicker || model.focus.phase == .choice {
                 CandidateSelector(model: model, session: active, actions: actions, selection: panel.selection).id(active.key)
@@ -77,7 +79,7 @@ struct PopoverView: View {
             footer
         }
         .frame(width: 416).background(Ink.paper)
-        .foregroundStyle(Ink.main).tint(Ink.blue).fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(Ink.main).tint(Ink.accent).fixedSize(horizontal: false, vertical: true)
         .onChange(of: single) { panel.showingOrigin = false }
         .onChange(of: model.focus.session?.key) { panel.reset() }
         .onExitCommand {
@@ -91,7 +93,7 @@ struct PopoverView: View {
         let focus = model.focus
         let caution = focus.phase == .choice || focus.phase == .unavailable
         let subtitle = focus.session?.name?.singleLine ?? ""
-        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.teal : Ink.blue
+        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.teal : Ink.main
         return HStack(spacing: 9) {
             let badge = HStack(spacing: 5) {
                 Image(systemName: focus.symbol).font(.system(size: 12, weight: .medium))
@@ -101,14 +103,13 @@ struct PopoverView: View {
                     Image(systemName: panel.showingOrigin ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
                 }
             }.fixedSize().foregroundStyle(tone)
-                .padding(.horizontal, 8).frame(height: 24)
-                .background(tone.opacity(panel.showingOrigin ? 0.16 : 0.085), in: Capsule())
+                .frame(height: 25).contentShape(Rectangle())
             if single != nil {
                 Button { panel.showingOrigin.toggle() } label: { badge }.buttonStyle(.plain)
                     .accessibilityValue(panel.showingOrigin ? "已展开" : "已收起").help("核对会话来源和工作树路径")
             } else { badge }
             if !subtitle.isEmpty {
-                Text(subtitle).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main).lineLimit(1)
+                Text(subtitle).font(.system(size: 13, weight: .regular)).foregroundStyle(Ink.muted).lineLimit(1)
                     .truncationMode(.middle).help(subtitle + "\n" + (focus.session?.cwd ?? ""))
             }
             Spacer(minLength: 1)
@@ -125,7 +126,7 @@ struct PopoverView: View {
                         }
                     }
                 }
-            }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.blue).fixedSize()
+            }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.main).fixedSize()
         }
         .frame(height: 25)
         .help((focus.mode == .recent ? "按最近写入的路由识别，未核验窗口标题。\n" : "") + focus.evidence)
@@ -135,7 +136,7 @@ struct PopoverView: View {
         let concurrent = snapshot == nil ? nil : model.concurrentSessionCount
         let label = concurrent.map { "\($0) 个会话同时工作" } ?? tree.kind
         let hint = concurrent.map { "检测到 \($0) 个正在执行任务的会话共用此工作树，请留意同时修改同一文件的风险。\n" } ?? ""
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Button { actions.overview(tree, .changes) } label: {
                     Text(tree.displayName).font(.system(size: 23, weight: .bold))
@@ -158,14 +159,14 @@ struct PopoverView: View {
             if let snapshot {
                 BranchLine(snapshot: snapshot) { actions.overview(tree, .worktrees) }
             }
-        }.padding(.top, 10).padding(.bottom, 3)
+        }
     }
 
     private func origin(_ tree: Worktree) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             if let session = model.focus.session {
                 if let title = session.name, !title.isEmpty {
-                    Text(title.singleLine).font(.system(size: 15.5, weight: .semibold)).lineLimit(3).help(title)
+                    Text(title.singleLine).font(.system(size: 15, weight: .semibold)).lineLimit(3).help(title)
                 }
                 if !model.focus.evidence.isEmpty {
                     Label(model.focus.evidence, systemImage: model.focus.mode == .current ? "checkmark.circle" : "info.circle")
@@ -180,7 +181,7 @@ struct PopoverView: View {
             }
             Button { panel.showingOrigin = false } label: {
                 Label("返回 Git 状态", systemImage: "chevron.left")
-            }.buttonStyle(.plain).foregroundStyle(Ink.blue)
+            }.buttonStyle(.plain).foregroundStyle(Ink.accent)
         }.font(.system(size: 13.5)).padding(17).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -266,7 +267,7 @@ struct PopoverView: View {
         HStack(spacing: 7) {
             Button { actions.overview(nil, .changes) } label: {
                 Label("全部仓库", systemImage: "sidebar.left")
-                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Ink.blue)
+                    .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main)
             }.buttonStyle(.plain).keyboardShortcut("1").help("全部仓库 ⌘1")
             Spacer(minLength: 0)
             if let tree = single, let snapshot = model.focusedSnapshot(tree) {
@@ -289,7 +290,7 @@ private struct BranchLine: View {
             HStack(spacing: 5) {
                 Image(systemName: snapshot.tree.isBare ? "archivebox" : "arrow.triangle.branch")
                 Text(snapshot.branchLabel.singleLine).lineLimit(1).truncationMode(.middle)
-            }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.blue)
+            }.font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(Ink.main)
         }.buttonStyle(.plain).help(snapshot.branchLabel + "\n" + snapshot.tree.root)
     }
 
@@ -315,7 +316,7 @@ private struct BranchLine: View {
                     }
                 }
             }
-        }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.muted).frame(minHeight: 22)
+        }.font(.system(size: 13, weight: .regular)).foregroundStyle(Ink.muted).frame(minHeight: 22)
             .help(snapshot.upstream.text + "\n仅依据本地跟踪记录，未向远端查询")
     }
 
@@ -362,7 +363,7 @@ private struct MenuLink: View {
             HStack(spacing: 4) {
                 Text(title)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-            }.font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.blue)
+            }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(Ink.muted)
                 .frame(height: 25).contentShape(Rectangle())
         }.buttonStyle(.plain).fixedSize()
     }
@@ -380,12 +381,12 @@ private struct MenuChanges: View {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Ink.teal)
                 }
                 if files.isEmpty {
-                    Text("工作区干净").font(.system(size: 15.5, weight: .semibold))
+                    Text("工作区干净").font(.system(size: 15, weight: .semibold))
                 } else {
-                    Text("文件改动").font(.system(size: 15.5, weight: .semibold))
+                    Text("文件改动").font(.system(size: 15, weight: .semibold))
                     Text("\(snapshot.files.count)").font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(Ink.blue).padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21)
-                        .background(Ink.selected, in: Capsule()).accessibilityLabel("\(snapshot.files.count) 个文件有改动")
+                        .foregroundStyle(Ink.muted).padding(.horizontal, 5).frame(minWidth: 19, minHeight: 19)
+                        .background(Ink.inset, in: RoundedRectangle(cornerRadius: 5)).accessibilityLabel("\(snapshot.files.count) 个文件有改动")
                     if snapshot.conflicts > 0 {
                         Text("\(snapshot.conflicts) 个冲突").font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Ink.red)
@@ -402,7 +403,7 @@ private struct MenuChanges: View {
                 HStack(spacing: 14) {
                     if snapshot.staged > 0 { metric("已暂存", snapshot.staged, Ink.teal) }
                     if snapshot.unstaged > 0 { metric("未暂存", snapshot.unstaged, Ink.gold) }
-                    if snapshot.untracked > 0 { metric("未跟踪", snapshot.untracked, Ink.blue) }
+                    if snapshot.untracked > 0 { metric("未跟踪", snapshot.untracked, Ink.subtle) }
                     if snapshot.stash > 0 { metric("贮藏", snapshot.stash, Ink.violet) }
                 }.lineLimit(1).padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 4)
                     .help("改动总数按路径去重，部分暂存的文件同时计入已暂存和未暂存。")
@@ -415,15 +416,15 @@ private struct MenuChanges: View {
                             Image(systemName: icon.name).font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(Color(nsColor: icon.tint)).frame(width: 18)
                             Text(file.displayPath).lineLimit(1).truncationMode(.middle)
-                                .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.main)
+                                .font(.system(size: 14, weight: .regular)).foregroundStyle(Ink.main)
                             Spacer(minLength: 0)
                             Text(file.description).font(.system(size: 12.5, weight: .medium)).foregroundStyle(file.color)
                                 .lineLimit(1).fixedSize()
-                        }.padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+                        }.padding(.horizontal, 8).frame(height: 31).contentShape(Rectangle())
                     }.buttonStyle(MenuRowStyle()).help(file.displayPath + "\n" + file.description)
                 }
             }
-        }.padding(.horizontal, 9).padding(.vertical, 11)
+        }.padding(.horizontal, 9).padding(.vertical, 12)
     }
 
     private func metric(_ name: String, _ number: Int, _ color: Color) -> some View {
@@ -445,7 +446,7 @@ private struct RecentCommits: View {
         let columns = HistoryColumns(width: 382, lanes: rows.first?.batchWidth ?? 1, size: .normal)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                Text("最近提交").font(.system(size: 15.5, weight: .semibold)).fixedSize()
+                Text("最近提交").font(.system(size: 15, weight: .semibold)).fixedSize()
                 if let summary, summary != .first, summary != .noBaseline {
                     Text(summary.text).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                         .foregroundStyle(tone(summary)).help(summary.text)
@@ -460,7 +461,7 @@ private struct RecentCommits: View {
                     CommitGraphCell(row: row, isHead: item.hash == snapshot.head, scale: 0.87, columns: columns)
                     Button { actions.preview(snapshot.tree, .commit(item.hash)) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.subject.singleLine).font(.system(size: 14.5, weight: .medium))
+                            Text(item.subject.singleLine).font(.system(size: 14, weight: .medium))
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(Ink.main)
                             HStack(spacing: 6) {
                                 Text(item.author.singleLine).lineLimit(1)
@@ -469,7 +470,7 @@ private struct RecentCommits: View {
                                     .monospacedDigit().fixedSize()
                             }.font(.system(size: 12.5)).foregroundStyle(Ink.muted)
                         }.padding(.horizontal, 5).padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                             .contentShape(Rectangle())
                     }.buttonStyle(MenuRowStyle())
                         .help(item.subject + "\n" + item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))
@@ -599,7 +600,7 @@ struct CandidateSelector: View {
                 Spacer()
                 Button(allChecked ? (filtered ? "取消所选结果" : "取消全选") : (filtered ? "全选结果" : "选择整组")) {
                     selection.toggle(visible)
-                }.buttonStyle(.plain).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.blue)
+                }.buttonStyle(.plain).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.accent)
                     .disabled(visible.isEmpty)
             }
             if let message = model.pickerWarning ?? (model.focus.phase == .choice ? model.focus.reason : nil) {
@@ -622,7 +623,7 @@ struct CandidateSelector: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 17)).foregroundStyle(selected ? Ink.blue : Ink.muted)
+                                        .font(.system(size: 17)).foregroundStyle(selected ? Ink.accent : Ink.muted)
                                     TreeSnippet(model: model, tree: tree, relativeTo: session.cwd, showIcon: false)
                                 }
                                 .padding(.horizontal, 9).frame(height: 54)
@@ -640,7 +641,7 @@ struct CandidateSelector: View {
                 Spacer()
                 Button("包含嵌套仓库") { model.openPicker(nested: true) }
                 IconButton("重新扫描", "arrow.clockwise") { model.openPicker() }
-            }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Ink.blue)
+            }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Ink.main)
             Hairline()
             HStack {
                 Text("仅记住此会话").font(.system(size: 13)).foregroundStyle(Ink.muted)
