@@ -13,6 +13,7 @@ struct WindowActions {
     var selectFolder: () -> Void
     var addCandidate: () -> Void
     var dismiss: () -> Void
+    var entryChecks: () -> [CheckItem]
     var exit: () -> Void
 }
 
@@ -266,9 +267,9 @@ struct TreeSnippet: View {
                         .foregroundStyle(Ink.red).font(.caption)
                 } else if !tree.isBare {
                     if snapshot.fileCount == 0 {
-                        Image(systemName: "checkmark.circle").foregroundStyle(Ink.teal).accessibilityLabel("工作区干净")
+                        Text("干净").font(Ink.caption).foregroundStyle(Ink.teal).fixedSize().accessibilityLabel("工作区干净")
                     } else {
-                        Text("• \(snapshot.fileCount)").font(.callout.monospacedDigit().weight(.semibold))
+                        Text("\(snapshot.fileCount) 项").font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Ink.gold).accessibilityLabel(snapshot.headline)
                     }
                 }
@@ -318,7 +319,7 @@ struct CandidateSelector: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected ? Ink.blue : .secondary)
+                                        .font(.system(size: 17)).foregroundStyle(selected ? Ink.blue : Ink.muted)
                                     TreeSnippet(model: model, tree: tree, relativeTo: session.cwd)
                                 }
                                 .padding(8).background(Ink.blue.opacity(selected ? 0.11 : 0),
@@ -329,7 +330,7 @@ struct CandidateSelector: View {
                             .accessibilityValue(selected ? "已选择" : "未选择")
                         }
                     }
-                }.frame(height: min(317, CGFloat(choices.count) * 60))
+                }.frame(height: min(292, CGFloat(choices.count) * 60))
             }
             HStack {
                 Button("添加目录…", action: actions.addCandidate)

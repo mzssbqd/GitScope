@@ -78,6 +78,15 @@ class Fixture:
         (self.a / "README.md").write_text("# Aurora\n\n时间轴中的本地项目\n")
         git(self.a, "commit", "-qam", "docs: explain timeline behavior")
         git(self.a, "merge", "--no-ff", "-q", "-m", "Merge clock support", "feature/time")
+        # A divergent topic exercises the graph's local-branch mode and pagination.
+        git(self.a, "switch", "-qc", "topic/日历", "feature/time")
+        for index in range(125):
+            git(self.a, "commit", "-q", "--allow-empty", "-m", "perf: 索引历史记录 %03d" % index)
+        (self.a / "Calendar.swift").write_text("struct CalendarState {}\n")
+        git(self.a, "add", "Calendar.swift")
+        git(self.a, "commit", "-qm", "优化日历视图在不同工作树间切换时的刷新体验", "-m", "仅更新当前选中的工作树。\n保留其他项目未读的提交。")
+        git(self.a, "tag", "v1.2-preview")
+        git(self.a, "switch", "-q", "main")
         (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 20\n")
         git(self.a, "add", "Timeline.swift")
         (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 42\n")
@@ -202,7 +211,25 @@ def memory(client):
     return dict(footprintMiB=round(data["footprint"], 2), rssMiB=round(data["rss"], 2),
                 peakRSSMiB=round(data["residentPeak"], 2), cachedFiles=data["cachedFiles"],
                 menuRetained=data["menuRetained"], windowRetained=data["overviewRetained"],
+                settingsRetained=data["settingsRetained"],
                 historyRows=data["historyRows"])
+
+
+def quiet_idle(client, seconds):
+    # No UI windows, frame probe, screenshots, polling client or transient render buffers.
+    start = client.query("pause-probe")
+    try:
+        before = memory(client)
+        cpu, _ = client.usage()
+        mark = time.monotonic()
+        time.sleep(seconds)
+        after, _ = client.usage()
+        duration = time.monotonic() - mark
+        end = client.query()
+        return dict(seconds=round(duration, 2), cpuPercent=round((after - cpu) * 100 / duration, 3),
+                    git=end["commands"] - start["commands"], before=before, after=memory(client))
+    finally:
+        client.query("resume-probe")
 
 
 def measure_idle(client, seconds):
@@ -292,6 +319,7 @@ def background_rounds(client, fixture, rounds):
     """Keep inspecting A in the overview. Commit to whichever checkout the menu has left."""
     sides = [("A", "Aurora", "main", fixture.a), ("B", "Atlas-work", "feature/layout", fixture.b)]
     assert client.query("overview")["overview"]
+    assert client.query("manual-inspection")["manual"]
     shown = client.query("show-popover")
     assert shown["shown"] and shown["transparent"]
     client.wait(lambda r: r["overview"] and not r["loading"])
@@ -312,6 +340,7 @@ def background_rounds(client, fixture, rounds):
             time.sleep(.075)
             sample = client.query()
             assert sample["overview"] and sample["session"] == fixture.ids[key], sample
+            assert sample["manual"] and sample["browsing"] == "Aurora", sample
             assert sample["confirmed"] == [name] and sample["branches"] == [branch], sample
             assert name in sample["visibleLabel"], sample
             checks += 1
@@ -335,25 +364,30 @@ def background_rounds(client, fixture, rounds):
 def capture(client, destination, name):
     if not destination:
         return
-    client.query("capture")
+    info = client.query("capture")
     for item in ("overview", "settings", "popover"):
+        if item != "popover" and not info[item]:
+            continue
         source = client.root / (item + ".png")
-        if source.exists():
-            shutil.copyfile(source, destination / (name + "-" + item + ".png"))
+        shutil.copyfile(source, destination / (name + "-" + item + ".png"))
 
 
 def check_entries(client, live=False):
     """The explicit live option briefly registers this isolated process in the menu and Dock."""
     combos = []
     try:
+        opened = client.query("settings")
+        assert opened["invisible"] and opened["orderedSettings"]
+        time.sleep(.25)
         if live:
             client.query("check-entries-on")
-        for command, menu, dock in [("inspect", True, True), ("toggle-menu", False, True),
-                                    ("toggle-dock", False, False), ("toggle-menu", True, False),
-                                    ("toggle-dock", True, True)]:
-            client.query(command)
-            if live:
-                time.sleep(.42)
+        for command, menu, dock in [("inspect", True, True), ("press-menu", False, True),
+                                    ("press-dock", False, False), ("press-menu", True, False),
+                                    ("press-dock", True, True)]:
+            press = client.query(command)
+            if command != "inspect":
+                assert press["pressed"], press
+            time.sleep(.42 if live else .12)
             info = client.query()
             assert (info["showMenu"], info["showDock"]) == (menu, dock), info
             assert (info["statusVisible"], info["dockActive"]) == (menu and live, dock and live), info
@@ -365,7 +399,62 @@ def check_entries(client, live=False):
     finally:
         if live:
             client.query("check-entries-off")
-    return {"combinations": combos, "nativeRegistration": live}
+        client.query("close")
+    return {"combinations": combos, "nativeRegistration": live, "nativeControls": True}
+
+
+def stress_windows(executable, fixture, rounds):
+    """Measure allocation and run loop stalls without retaining screenshots or forcing garbage collection."""
+    client = Client(executable, fixture)
+    try:
+        client.target("Aurora", "main")
+        baseline = memory(client)
+        result = {"revision": client.ready["revision"], "rounds": rounds, "baseline": baseline,
+                  "samples": [], "cold": {}, "warmMs": {}}
+        timings = {}
+        client.query("metrics")
+        for cycle in range(rounds):
+            for command in ("show-popover", "hide-popover", "overview", "history", "open-head", "settings", "close"):
+                started = time.monotonic()
+                reply = client.query(command)
+                assert reply["invisible"]
+                if command == "show-popover":
+                    assert reply["shown"] and reply["transparent"]
+                elif command == "hide-popover":
+                    assert reply["closed"]
+                elif command == "overview":
+                    assert reply["orderedOverview"]
+                    client.wait(lambda r: r.get("numbered") and r.get("rows") == 3)
+                elif command == "history":
+                    client.wait(lambda r: r.get("commits") == 4)
+                elif command == "open-head":
+                    client.wait(lambda r: r.get("historyFiles") == 1)
+                elif command == "settings":
+                    assert reply["orderedSettings"]
+                elif command == "close":
+                    assert not reply["orderedOverview"] and not reply["orderedSettings"], reply
+                    assert not reply["overview"] and not reply["settings"], (cycle, reply)
+                ms = 1000 * (time.monotonic() - started)
+                if cycle == 0:
+                    result["cold"][command] = round(ms, 2)
+                else:
+                    timings.setdefault(command, []).append(ms)
+                time.sleep(.115)
+            if cycle == 0:
+                client.query("metrics")
+            if (cycle + 1) % 5 == 0 or cycle in (0, rounds - 1):
+                state = memory(client)
+                assert state["historyRows"] == 0
+                result["samples"].append(dict(round=cycle + 1, **state))
+        result["warmMs"] = {name: percentile(values) for name, values in timings.items()}
+        result["timer"] = {k: v for k, v in client.query("metrics").items()
+                           if k in ("samples", "maxInterval", "p95Interval", "over50", "over100")}
+        result["after"] = measure_idle(client, 10)
+        result["resting"] = memory(client)
+        assert all(not result["resting"][key] for key in ("windowRetained", "settingsRetained", "menuRetained"))
+        return result
+    finally:
+        client.finish()
 
 
 def exercise(executable, fixture, options):
@@ -379,6 +468,9 @@ def exercise(executable, fixture, options):
         assert first["dirty"] == [3] and first["density"] == "紧凑", first
         assert client.query("check")["health"]
         result["memory"] = {"background": memory(client)}
+        if options.quiet_idle > 0:
+            result["quietIdle"] = quiet_idle(client, options.quiet_idle)
+            assert result["quietIdle"]["git"] == 0
         result["idle"] = measure_idle(client, options.idle)
         result["memory"]["backgroundEnd"] = memory(client)
         assert result["idle"]["git"] == 0, result
@@ -397,7 +489,7 @@ def exercise(executable, fixture, options):
         restored = client.wait(lambda r: r.get("panelHeight", 0) == r.get("panelFitting", -1))
         result["popupHeights"] = [shown["height"], inactive["panelHeight"], choice["panelHeight"], restored["panelHeight"]]
         assert client.query("hide-popover")["closed"]
-        time.sleep(.09)
+        time.sleep(2.3)
         result["memory"]["popupClosed"] = memory(client)
         assert not result["memory"]["popupClosed"]["menuRetained"]
         for command in ["popover", "overview", "history", "related", "settings"]:
@@ -463,6 +555,20 @@ def exercise(executable, fixture, options):
                 client.query("close-detail")
                 assert client.query()["historyFiles"] == -1
                 result["graphControls"] = True
+                client.query("all-branches")
+                client.wait(lambda r: r.get("allBranches") and r["commits"] == 60 and not r["pagePending"])
+                capture(client, options.capture, "branches")
+                for count in (120, 130):
+                    client.query("more-history")
+                    client.wait(lambda r: r.get("commits") == count and not r["pagePending"])
+                result["localHistory"] = dict(pages=3, commits=130)
+                client.query("search-author")
+                assert client.query()["historyMatches"] == 130
+                client.query("clear-search")
+                client.query("open-end")
+                client.wait(lambda r: r.get("historyFiles") == 2)
+                client.query("head-only")
+                client.wait(lambda r: not r.get("allBranches") and r.get("commits") == 4 and not r["historySelected"])
         for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
             client.query(command)
             time.sleep(.18)
@@ -472,6 +578,26 @@ def exercise(executable, fixture, options):
         time.sleep(.15)
         capture(client, options.capture, "small")
         client.query("wide")
+        # Switching the session may move an automatic inspector. A deliberate
+        # sidebar selection remains independent until explicitly resumed.
+        fixture.select("B")
+        client.target("Atlas-work", "feature/layout")
+        client.wait(lambda r: r["browsing"] == "Atlas-work" and not r["manual"])
+        fixture.select("C")
+        client.wait(lambda r: r["phase"] == "choice" and not r["browsing"] and not r["confirmed"])
+        capture(client, options.capture, "ambiguous-overview")
+        fixture.select("A")
+        client.target("Aurora", "main")
+        client.wait(lambda r: r["browsing"] == "Aurora" and r.get("rows") == 3)
+        client.query("manual-inspection")
+        fixture.select("B")
+        manual = client.target("Atlas-work", "feature/layout")
+        assert manual["browsing"] == "Aurora" and manual["manual"], manual
+        fixture.select("A")
+        client.target("Aurora", "main")
+        client.query("overview")
+        client.wait(lambda r: not r["manual"] and r.get("rows") == 3)
+        result["inspectorFollowAndHold"] = True
         client.query("metrics")
         ui = []
         for _ in range(8):
@@ -486,6 +612,7 @@ def exercise(executable, fixture, options):
                                       if k in ("samples","maxInterval","p95Interval","over50","over100")}
         client.query("close")
         client.wait(lambda r: not r["loading"])
+        time.sleep(2.3)
         result["memory"]["afterInteractions"] = memory(client)
         assert not result["memory"]["afterInteractions"]["windowRetained"]
         assert not result["memory"]["afterInteractions"]["historyRows"]
@@ -656,17 +783,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--idle", type=float, default=20)
+    parser.add_argument("--quiet-idle", type=float, default=0, help="also sample idle with the test heartbeat disabled")
     parser.add_argument("--switches", type=int, default=20)
     parser.add_argument("--background-rounds", type=int, default=0,
                         help="even count of additional switches with commits to the inactive checkout")
     parser.add_argument("--capture", type=Path)
+    parser.add_argument("--profile-windows", type=int, default=0,
+                        help="separate nonactivating window lifecycle profile, at least 2 rounds")
     parser.add_argument("--check-entries", action="store_true",
                         help="temporarily display the test process's menu and Dock entries; windows remain hidden")
     args = parser.parse_args()
-    if args.switches < 2 or args.idle < 1:
+    if args.switches < 2 or args.idle < 1 or args.quiet_idle < 0:
         parser.error("at least two switches and one second of idle sampling required")
     if args.background_rounds < 0 or args.background_rounds % 2:
         parser.error("--background-rounds must be zero or a positive even number")
+    if args.profile_windows and args.profile_windows < 2:
+        parser.error("at least two window repetitions required")
     if args.capture:
         args.capture.mkdir(parents=True, exist_ok=True)
     executable = args.bundle.resolve() / "Contents/MacOS/GitScope"
@@ -676,7 +808,8 @@ def main():
         root = Path(directory)
         fixture = Fixture(root)
         try:
-            result = exercise(executable, fixture, args)
+            result = (stress_windows(executable, fixture, args.profile_windows) if args.profile_windows
+                      else exercise(executable, fixture, args))
             print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
         finally:
             fixture.close()

@@ -15,6 +15,15 @@ final class HistoryReader {
     var details: CommitDetails?
     var detailError: String?
     var page = 0
+    private(set) var allLocal = false
+    private var tips: [String]?
+    private(set) var revision = 0
+
+    func refresh(allLocal: Bool) {
+        clear()
+        self.allLocal = allLocal
+        revision &+= 1
+    }
     var fetching = false
     var finished = false
     var error: String?
@@ -49,7 +58,14 @@ final class HistoryReader {
         error = nil
         do {
             let start = rows.count
-            let chunk = try await git.history(snapshot.tree, from: snapshot.head, skip: start, limit: pageSize)
+            if tips == nil {
+                let roots: [String]
+                if allLocal { roots = try await git.localHistoryTips(snapshot.tree, including: snapshot.head) }
+                else { roots = snapshot.head.map { [$0] } ?? [] }
+                try Task.checkCancellation()
+                tips = roots
+            }
+            let chunk = try await git.history(snapshot.tree, tips: tips ?? [], skip: start, limit: pageSize)
             try Task.checkCancellation()
             let items = rows.map(\.commit) + chunk
             let layout = await Task.detached(priority: .userInitiated) { CommitGraph.rows(for: items) }.value
@@ -76,6 +92,7 @@ final class HistoryReader {
         query = ""
         page = 0
         rows = []
+        tips = nil
         finished = false
         fetching = false
         error = nil
@@ -111,35 +128,42 @@ struct HistoryView: View {
     @Bindable var reader: HistoryReader
 
     var body: some View {
-        if snapshot.head == nil {
-            ContentUnavailableView("尚无提交", systemImage: "clock").island()
-        } else {
-            GeometryReader { size in
-                VStack(spacing: 9) {
-                    VStack(spacing: 0) {
-                        toolbar
-                        Hairline()
-                        graph
-                    }.island()
-                    if let commit = reader.selected {
-                        CommitInspector(commit: commit, reader: reader, size: preferences.readingSize)
-                            .id(commit.id)
-                            .frame(height: min(365, max(174, size.size.height * 0.43)))
-                            .island()
-                            .task(id: commit.hash) { await reader.inspect(snapshot.tree, git: git, commit: commit) }
-                    }
+        GeometryReader { size in
+            VStack(spacing: 9) {
+                VStack(spacing: 0) {
+                    toolbar
+                    Hairline()
+                    graph
+                }.island()
+                if let commit = reader.selected {
+                    CommitInspector(commit: commit, reader: reader, size: preferences.readingSize)
+                        .id(commit.id)
+                        .frame(height: min(365, max(174, size.size.height * 0.43)))
+                        .island()
+                        .task(id: commit.hash) { await reader.inspect(snapshot.tree, git: git, commit: commit) }
                 }
             }
-            .task(id: reader.page) { await reader.load(snapshot, git: git) }
-            .onDisappear { reader.clear() }
         }
+        .task(id: [reader.revision, reader.page]) { await reader.load(snapshot, git: git) }
+        .onDisappear { reader.clear() }
     }
 
     private var toolbar: some View {
         HStack(spacing: 13) {
             Text("提交图").font(.system(size: 18, weight: .semibold)).fixedSize()
+            Menu {
+                Button("当前 HEAD") { reader.refresh(allLocal: false) }
+                Button("全部本地分支") { reader.refresh(allLocal: true) }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(reader.allLocal ? "全部本地分支" : "当前 HEAD")
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.blue)
+                    .padding(.horizontal, 11).frame(height: 32).background(Ink.selected, in: Capsule())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("选择图中包含的提交范围 · 刷新后更新分支")
             if reader.query.isEmpty {
-                Text("\(reader.rows.count) 条").foregroundStyle(Ink.muted).font(.system(size: 13.5))
+                Text("\(reader.rows.count) 条").foregroundStyle(Ink.muted).font(.system(size: 13.5)).fixedSize()
             }
             Spacer(minLength: 0)
             ScopeSearch(placeholder: "搜索已载入的提交、分支或作者", query: $reader.query) { reader.step(1) }
@@ -174,7 +198,8 @@ struct HistoryView: View {
                         Button(reader.error == nil ? "载入更早的提交" : "重试") { reader.page += 1 }
                             .buttonStyle(ScopeButtonStyle()).padding()
                     } else {
-                        Text("已加载到最早的提交").font(.system(size: 13.5)).foregroundStyle(Ink.muted).padding(20)
+                        Text(reader.rows.isEmpty ? "尚无提交" : "已加载到最早的提交")
+                            .font(.system(size: 13.5)).foregroundStyle(Ink.muted).padding(20)
                     }
                 }
             }

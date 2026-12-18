@@ -34,6 +34,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var menuBarToggle: NSMenuItem?
     private var dockToggle: NSMenuItem?
     private var checkingVisibility = false
+    private(set) var settingsOpen = false
+    private var releaseMenu: Task<Void, Never>?
+    private var releaseOverview: Task<Void, Never>?
+    private var releaseSettings: Task<Void, Never>?
+
+    /// Absorb a rapid reopen without keeping an invisible window or popup alive indefinitely.
+    private func afterClose(_ body: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(2000)) } catch { return }
+            body()
+        }
+    }
 
     private lazy var actions = WindowActions(
         overview: { [weak self] tree, page in self?.openOverview(tree, page: page) },
@@ -41,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         selectFolder: { [weak self] in self?.selectProject() },
         addCandidate: { [weak self] in self?.chooseDirectory(forSession: true) },
         dismiss: { [weak self] in self?.popover.performClose(nil) },
+        entryChecks: { [weak self] in self?.entryChecks() ?? [] },
         exit: { NSApp.terminate(nil) }
     )
 
@@ -65,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             == OSType(keyAELaunchedAsLogInItem)
         if !loginLaunch && !CommandLine.arguments.contains("--background") {
             openOverview(nil, page: .changes)
+        }
+        if CommandLine.arguments.contains("--report-presence") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.reportPresence() }
         }
     }
 
@@ -219,17 +235,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         apply(MenuLabel.compose(model, width: statusWidth))
     }
 
+    /// Only report registration, button readiness and layout evidence. Never log the title or project.
+    private var menuFits: Bool? {
+        guard let window = item.button?.window, let screen = window.screen, window.frame.width > 0 else { return nil }
+        let boundary = screen.auxiliaryTopRightArea?.minX ?? screen.frame.minX
+        return window.frame.minX >= boundary - 1 && window.frame.maxX <= screen.frame.maxX + 1
+    }
+
+    private var buttonReady: Bool {
+        guard let button = item.button else { return false }
+        return button.bounds.width > 0 && button.image != nil && button.action != nil && button.isEnabled
+    }
+
     private func checkMenuSpace() {
         guard !verification, item.isVisible, let button = item.button, !button.title.isEmpty,
-              let window = button.window, let screen = window.screen, window.frame.width > 0 else { return }
+              menuFits == false else { return }
         // A notched display can retire status items beyond the right "ear".
-        // Never let this transient layout choice overwrite the user's density setting.
-        let boundary = screen.auxiliaryTopRightArea?.minX ?? screen.frame.minX
-        let outside = window.frame.minX < boundary - 1 || window.frame.maxX > screen.frame.maxX + 1
-        guard outside else { return }
+        // Keep the user's density when compacting transiently.
         collapsedLabel = true
         button.title = ""
         button.imagePosition = .imageOnly
+    }
+
+    private func entryChecks() -> [CheckItem] {
+        let desired = model.preferences.presence
+        let dock = NSApp.activationPolicy() == .regular
+        let menuOK = item.isVisible == desired.menuBar && (!item.isVisible || (buttonReady && menuFits != false))
+        let text: String
+        if !menuOK { text = "系统状态不一致或空间不足，可切换仅图标后重试" }
+        else if !item.isVisible { text = "已按设置隐藏" }
+        else if menuFits == nil { text = "系统已注册，暂无法核对屏幕位置" }
+        else { text = collapsedLabel ? "已注册，空间不足时临时收为图标" : "已注册，按钮位于屏幕范围内" }
+        return [
+            CheckItem(name: "菜单栏入口", outcome: text, ok: menuOK),
+            CheckItem(name: "扩展坞入口", outcome: dock ? "应用已注册到 Dock" : "后台辅助应用模式", ok: dock == desired.dock)
+        ]
+    }
+
+    private func reportPresence() {
+        let values: [String: Bool] = [
+            "menuRegistered": item.isVisible, "menuButtonReady": buttonReady,
+            "layoutKnown": menuFits != nil, "fitsScreen": menuFits == true,
+            "temporaryIcon": collapsedLabel, "dockRegistered": NSApp.activationPolicy() == .regular,
+            "mainWindowVisible": overviewWindow?.isVisible == true, "activated": NSApp.isActive
+        ]
+        do {
+            var status = try JSONEncoder().encode(values)
+            status.append(10)
+            try FileHandle.standardOutput.write(contentsOf: status)
+        } catch { NSLog("GitScope could not write the entry status report.") }
     }
 
     private func apply(_ label: MenuLabel) {
@@ -266,6 +320,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     @objc private func wake() {
+        if model.overviewVisible && browser.page == .history {
+            browser.history.refresh(allLocal: browser.history.allLocal)
+        }
         model.poll(refresh: true)
         if model.overviewVisible { model.refreshOverview(force: true) }
     }
@@ -278,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func preparePopover() {
+        releaseMenu?.cancel()
         guard popover.contentViewController == nil else { return }
         let host = MenuHost(rootView: PopoverView(model: model, actions: actions))
         host.noninteractive = verification
@@ -287,12 +345,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func popoverDidClose(_ notification: Notification) {
-        // Release scheduled relative-time labels, scrolling content and the choice list.
-        // Keep a strong reference until AppKit has finished its close callbacks.
-        DispatchQueue.main.async { [weak self] in
+        if model.inPicker && !browser.sessionPanel { model.closePicker() }
+        releaseMenu?.cancel()
+        releaseMenu = afterClose { [weak self] in
             guard let self, !popover.isShown else { return }
             popover.contentViewController = nil
-            if model.inPicker, !browser.sessionPanel { model.closePicker() }
         }
     }
 
@@ -328,11 +385,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func openOverview(_ target: Worktree?, page: DetailPage) {
+        releaseOverview?.cancel()
         popover.performClose(nil)
-        if let tree = target ?? model.browsing ?? model.focus.targets.first {
-            if target != nil { browser.search = ""; browser.filter = .all }
-            browser.select(tree, model: model, page: page)
-        }
+        browser.page = page
+        if let target {
+            browser.search = ""
+            browser.filter = .all
+            if model.focus.targets == [target] { browser.follow(target, model: model) }
+            else { browser.select(target, model: model, page: page) }
+        } else { browser.selectInitial(model) }
         if !model.overviewVisible { model.setOverviewVisible(true) }
         if overviewWindow == nil {
             overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1160, height: 735),
@@ -343,6 +404,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     @objc func openSettings() {
+        releaseSettings?.cancel()
+        settingsOpen = true
         popover.performClose(nil)
         login.refresh()
         if settingsWindow == nil {
@@ -371,7 +434,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         host.sizingOptions = []
         window.contentViewController = host
         window.setContentSize(size)
-        if !verification {
+        if verification {
+            window.ignoresMouseEvents = true
+            window.alphaValue = 0
+            window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+            window.animationBehavior = .none
+            window.collectionBehavior = [.transient, .ignoresCycle]
+        } else {
             window.center()
             window.setFrameAutosaveName(title)
         }
@@ -380,6 +449,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     private func present(_ window: NSWindow?) {
         guard !verification else {
+            // Reopen the actual AppKit window behind the desktop. A closed window that
+            // receives only layout passes cannot deliver the next willClose notification.
+            if let window, !window.isVisible, window.alphaValue == 0 && window.ignoresMouseEvents {
+                window.orderBack(nil)
+            }
             window?.contentView?.layoutSubtreeIfNeeded()
             return
         }
@@ -395,15 +469,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             model.setOverviewVisible(false)
             browser.history.clear()
             browser.sessionPanel = false
-            overviewWindow = nil
+            releaseOverview?.cancel()
+            releaseOverview = afterClose { [weak self] in
+                guard let self, !model.overviewVisible else { return }
+                overviewWindow = nil
+            }
         } else if window === settingsWindow {
-            settingsWindow = nil
+            settingsOpen = false
+            releaseSettings?.cancel()
+            releaseSettings = afterClose { [weak self] in
+                guard let self, !settingsOpen else { return }
+                settingsWindow = nil
+            }
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard model != nil else { return true }
-        openOverview(nil, page: .changes)
+        openOverview(nil, page: browser.page)
         return false
     }
 

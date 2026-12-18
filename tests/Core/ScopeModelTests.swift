@@ -250,6 +250,16 @@ final class ScopeModelTests: XCTestCase {
         browser.selectInitial(model)
         XCTAssertEqual(model.browsing, b)
         XCTAssertEqual(browser.page, .history)
+        XCTAssertTrue(browser.inspectingManually(model))
+        browser.follow(a, model: model)
+        XCTAssertFalse(browser.inspectingManually(model))
+        model.focus = Focus(phase: .choice, mode: .recent, candidates: [a, b])
+        browser.selectInitial(model)
+        XCTAssertNil(model.browsing)
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [b])
+        browser.selectInitial(model)
+        XCTAssertEqual(model.browsing, b)
+        XCTAssertEqual(browser.page, .history)
     }
 
     func testOverviewKeepsBranchAndConflictCountsWhenFileListsAreEvicted() async throws {

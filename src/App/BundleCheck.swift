@@ -72,6 +72,8 @@ final class BundleCheck {
                         model.bind(model.focus.candidates, key: key)
                     }
                 case "overview": app.openOverview(model.focus.targets.first, page: .changes)
+                case "manual-inspection":
+                    if let tree = model.browsing { app.browser.select(tree, model: model, page: app.browser.page) }
                 case "history": app.openOverview(model.focus.targets.first, page: .history)
                 case "open-head", "open-next", "open-end":
                     let graph = app.browser.history
@@ -83,6 +85,8 @@ final class BundleCheck {
                 case "search-author": app.browser.history.query = "GitScope Tests"
                 case "next-result": app.browser.history.step(1)
                 case "clear-search": app.browser.history.query = ""
+                case "all-branches": app.browser.history.refresh(allLocal: true)
+                case "head-only": app.browser.history.refresh(allLocal: false)
                 case "more-history": app.browser.history.page += 1
                 case "larger": model.preferences.readingSize = .largest
                 case "reset-size":
@@ -90,6 +94,17 @@ final class BundleCheck {
                     testDefaults.removeObject(forKey: "readingSize")
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
                 case "settings": model.settingsPage = 0; app.openSettings()
+                case "press-menu", "press-dock":
+                    let label = line == "press-menu" ? "在菜单栏显示" : "在扩展坞显示"
+                    guard app.settingsOpen,
+                          let button: SettingsSwitchButton = child(of: app.settingsWindow?.contentView, matching: {
+                              $0.accessibilityLabel() == label
+                          }), button.isEnabled, !button.isHidden, button.bounds.width >= 40 else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    let previous = button.state
+                    button.performClick(nil)
+                    output["pressed"] = previous != button.state
                 case "check-entries-on": app.checkSystemPresence(true)
                 case "check-entries-off": app.checkSystemPresence(false)
                 case "toggle-menu": model.preferences.presence.menuBar.toggle()
@@ -173,7 +188,12 @@ final class BundleCheck {
                     if model.overviewVisible, let overview = app.overviewWindow?.contentView {
                         try render(overview, name: "overview")
                     }
-                    if let settings = app.settingsWindow?.contentView { try render(settings, name: "settings") }
+                    if app.settingsOpen, let settings = app.settingsWindow?.contentView { try render(settings, name: "settings") }
+                case "pause-probe": pulse?.fireDate = .distantFuture
+                case "resume-probe":
+                    beats.removeAll(keepingCapacity: true)
+                    last = ProcessInfo.processInfo.systemUptime
+                    pulse?.fireDate = Date().addingTimeInterval(0.016)
                 case "memory":
                     var info = task_vm_info_data_t()
                     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -188,6 +208,7 @@ final class BundleCheck {
                     output["residentPeak"] = Double(info.resident_size_peak) / 1_048_576
                     output["historyRows"] = app.browser.history.rows.count
                     output["overviewRetained"] = app.overviewWindow != nil
+                    output["settingsRetained"] = app.settingsWindow != nil
                     output["menuRetained"] = app.popover.contentViewController != nil
                     output["cachedFiles"] = model.snapshots.values.reduce(0) { $0 + $1.files.count }
                 case "metrics":
@@ -222,6 +243,8 @@ final class BundleCheck {
                 output["statusWidth"] = app.item.button?.bounds.width ?? 0
                 output["dockActive"] = NSApp.activationPolicy() == .regular
                 output["pinned"] = model.library.pinned != nil
+                output["browsing"] = model.browsing?.name ?? ""
+                output["manual"] = app.browser.inspectingManually(model)
                 output["targets"] = model.focus.targets.map(\.name)
                 output["session"] = model.focus.session?.key.id ?? ""
                 output["candidates"] = model.focus.candidates.map(\.name)
@@ -242,6 +265,8 @@ final class BundleCheck {
                 if model.overviewVisible && line == "inspect" {
                     let graph = app.browser.history
                     output["commits"] = graph.rows.count
+                    output["allBranches"] = graph.allLocal
+                    output["pagePending"] = graph.fetching
                     output["historyMatches"] = graph.matches.count
                     output["result"] = graph.position
                     output["historySelected"] = graph.selected?.shortHash ?? ""
@@ -258,7 +283,11 @@ final class BundleCheck {
                         (table: NSTableView) in table.delegate is ChangeTable.Coordinator
                     })?.numberOfRows ?? 0
                 }
-                output["settings"] = app.settingsWindow?.contentView != nil
+                output["orderedOverview"] = app.overviewWindow?.isVisible ?? false
+                output["orderedSettings"] = app.settingsWindow?.isVisible ?? false
+                output["invisible"] = [app.overviewWindow, app.settingsWindow].compactMap { $0 }
+                    .allSatisfy { $0.alphaValue == 0 && $0.ignoresMouseEvents }
+                output["settings"] = app.settingsOpen && app.settingsWindow?.contentView != nil
                 output["commands"] = GitClient.commandCount
                 output["activated"] = NSApp.isActive
                 emit(output)

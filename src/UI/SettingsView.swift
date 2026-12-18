@@ -182,13 +182,27 @@ struct SettingsView: View {
         }
     }
 
+    private func settingsList<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content() }
+                .padding(.horizontal, 3).padding(.top, 17).padding(.bottom, 24)
+        }
+    }
+
+    private func settingsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        settingGroup(title) {
+            VStack(alignment: .leading, spacing: 14) { content() }.frame(maxWidth: .infinity, alignment: .leading)
+                .font(.system(size: 14)).padding(17).buttonStyle(ScopeButtonStyle(compact: true))
+        }
+    }
+
     private var scanning: some View {
-        Form {
-            Section("允许扫描的位置") {
+        settingsList {
+            settingsCard("允许扫描的位置") {
                 Text(model.library.allowedRoots.isEmpty ?
                      "默认在当前本地会话目录和手选项目内识别 Git 仓库，向下最多三层。添加位置后将仅允许这些目录及其子目录。" :
                      "只扫描以下目录及其子目录。移除全部位置后恢复默认范围。")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 ForEach(model.library.allowedRoots, id: \.self) { item in
                     HStack {
                         Text(item).lineLimit(1).truncationMode(.middle).help(item)
@@ -215,12 +229,13 @@ struct SettingsView: View {
                 }
                 if let pathWarning { ReadIssue(message: pathWarning) }
             }
-            Section("额外排除的目录名") {
+            settingsCard("额外排除的目录名") {
                 Text("递归扫描默认跳过依赖、缓存、构建目录和符号链接。自定义排除按完整目录名匹配，忽略大小写。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.muted)
                 let name = exclusion.trimmingCharacters(in: .whitespacesAndNewlines)
                 HStack {
-                    TextField("例如 Archives", text: $exclusion)
+                    TextField("例如 Archives", text: $exclusion).textFieldStyle(.plain)
+                        .padding(.horizontal, 12).frame(height: 34).background(Ink.inset, in: Capsule())
                     Button("排除") {
                         model.updateScope(roots: model.library.allowedRoots, exclusions: model.library.excludedNames + [name])
                         exclusion = ""
@@ -238,7 +253,7 @@ struct SettingsView: View {
                     }
                 }
             }
-        }.formStyle(.grouped).scrollContentBackground(.hidden)
+        }
     }
 
     nonisolated private static func validate(_ directory: String) async throws -> String {
@@ -246,17 +261,17 @@ struct SettingsView: View {
     }
 
     private var bindings: some View {
-        Form {
-            Section("已保存的选择") {
+        settingsList {
+            settingsCard("已保存的选择") {
                 Text("同一目录下的各条会话分别记忆。清除后，下次识别将重新核对。不会删除 Git 文件或 Codex 数据。")
-                    .foregroundStyle(.secondary)
-                if model.library.bindings.isEmpty { Text("还没有手动绑定的会话。").foregroundStyle(.secondary) }
+                    .foregroundStyle(Ink.muted)
+                if model.library.bindings.isEmpty { Text("还没有手动绑定的会话。").foregroundStyle(Ink.muted) }
                 ForEach(model.library.bindings, id: \.key) { item in
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(name(item.key)).bold()
                             ForEach(item.trees) { tree in
-                                Text(tree.root).font(.callout).foregroundStyle(.secondary)
+                                Text(tree.root).font(.callout).foregroundStyle(Ink.muted)
                                     .lineLimit(1).truncationMode(.middle).help(tree.root)
                             }
                         }
@@ -265,23 +280,23 @@ struct SettingsView: View {
                     }
                 }
             }
-            Section("观察记录") {
+            settingsCard("观察记录") {
                 Text("仅在本机保留最近 100 条会话的工作树和比较用提交哈希。清除后将从下一次读取开始记录。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.muted)
                 Button("清除观察记录") {
                     model.library.visits.removeAll()
                     model.baseline = nil
                     model.summaries.removeAll()
                 }.disabled(model.library.visits.isEmpty)
             }
-            Section {
+            settingsCard("本机记录文件") {
                 if let warning = model.storeWarning { ReadIssue(message: warning) }
                 LabeledContent("记录文件") {
                     Text(model.store.file.path).lineLimit(1).truncationMode(.middle)
-                        .font(.caption).help(model.store.file.path).textSelection(.enabled)
+                        .font(Ink.caption).help(model.store.file.path).textSelection(.enabled)
                 }
             }
-        }.formStyle(.grouped).scrollContentBackground(.hidden)
+        }
     }
 
     private func name(_ key: SessionKey) -> String {
@@ -292,48 +307,80 @@ struct SettingsView: View {
 
     private var diagnostics: some View {
         @Bindable var preferences = model.preferences
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Toggle("记录匿名诊断", isOn: $preferences.diagnostics)
-                    .onChange(of: preferences.diagnostics) { _, enabled in
-                        if !enabled { model.diagnostics = DiagnosticLog() }
-                    }
-                Spacer()
-                Button("清空") { model.diagnostics = DiagnosticLog() }
-                Button("运行自检") {
-                    checking = true
-                    Task { checks = await model.inspect(); checking = false }
-                }.disabled(checking).buttonStyle(.borderedProminent)
-            }
-            Text("仅在内存保留最近 100 条记录。时间从本次观察开始计算。首次状态耗时从读到路由起算，不含桌面端写入延迟。")
-                .font(.callout).foregroundStyle(.secondary)
-            if checking { ProgressView().controlSize(.small) }
-            if !checks.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(checks) { check in
-                        HStack {
-                            Image(systemName: check.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(check.ok ? .green : .orange)
-                            Text(check.name).frame(width: 100, alignment: .leading)
-                            Text(check.outcome).foregroundStyle(.secondary).lineLimit(2).help(check.outcome)
+        return VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("匿名诊断").font(.system(size: 15, weight: .semibold))
+                    ScopeSwitch(title: "记录匿名诊断", detail: "仅在内存里保存最近 100 条", value: $preferences.diagnostics)
+                        .frame(width: 42, height: 25)
+                        .onChange(of: preferences.diagnostics) { _, enabled in
+                            if !enabled { model.diagnostics = DiagnosticLog() }
+                        }
+                    Spacer()
+                    if checking { ProgressView().controlSize(.small) }
+                    Button("清空") { model.diagnostics = DiagnosticLog() }.buttonStyle(ScopeButtonStyle(compact: true))
+                    Button("运行自检") {
+                        checking = true
+                        Task {
+                            let overview = await model.inspect()
+                            checks = actions.entryChecks() + overview
+                            checking = false
+                        }
+                    }.disabled(checking).buttonStyle(ScopeButtonStyle(kind: .primary, compact: true))
+                }
+                if !checks.isEmpty {
+                    Hairline()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(checks) { check in
+                                HStack {
+                                    Image(systemName: check.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                        .foregroundStyle(check.ok ? Ink.teal : Ink.gold)
+                                    Text(check.name).frame(width: 100, alignment: .leading)
+                                    Text(check.outcome).foregroundStyle(Ink.muted).lineLimit(2).help(check.outcome)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }.font(.system(size: 13.5))
+                    }.frame(maxHeight: 156)
+                }
+                Text("最近 100 条仅保存在内存中。首次读取耗时从发现路由起算，不含客户端写入延迟。")
+                    .font(.system(size: 13)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }.padding(17).island(radius: 18)
+            VStack(spacing: 0) {
+                eventRow(nil).foregroundStyle(Ink.muted).background(Ink.inset)
+                Hairline()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        if model.diagnostics.events.isEmpty {
+                            Text(preferences.diagnostics ? "暂无记录" : "已暂停记录").foregroundStyle(Ink.muted).padding(26)
+                        }
+                        ForEach(model.diagnostics.events) { row in
+                            eventRow(row)
+                            Hairline().padding(.leading, 12)
                         }
                     }
-                }.font(.callout)
-            }
-            Table(model.diagnostics.events) {
-                TableColumn("秒") { row in Text(String(format: "%.1f", row.elapsed)) }.width(48)
-                TableColumn("窗口") { row in
-                    Text(row.foreground ? "前台 " + (row.windows.map(String.init) ?? "?") : "后台")
-                }.width(48)
-                TableColumn("会话 / 树") { row in
-                    Text((row.session.map(String.init) ?? "–") + " / " + (row.tree.map(String.init) ?? "–"))
-                }.width(60)
-                TableColumn("读取结果") { row in Text(row.category + " · " + row.outcome).lineLimit(1) }
-                TableColumn("毫秒") { row in Text(String(format: "%.1f", row.milliseconds)) }.width(58)
-            }.font(.caption.monospacedDigit())
-            Text("自检只核对本机当前状态。可切换本地会话后返回这里，对照匿名会话和工作树编号。")
-                .font(.caption).foregroundStyle(.secondary)
-        }.padding(16)
+                }
+            }.island(radius: 18)
+            Text("自然切换本地会话后，可核对匿名会话和工作树编号。自检只反映检查时的结果。")
+                .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 8)
+        }.padding(.top, 12)
+    }
+
+    private func eventRow(_ row: DiagnosticEvent?) -> some View {
+        HStack(spacing: 12) {
+            Text(row.map { String(format: "%.1f", $0.elapsed) } ?? "秒").frame(width: 48, alignment: .leading)
+            Text(row.map { ($0.foreground ? "前台 " : "后台 ") + ($0.windows.map(String.init) ?? "?") } ?? "窗口")
+                .frame(width: 54, alignment: .leading)
+            Text(row.map { ($0.session.map(String.init) ?? "–") + " / " + ($0.tree.map(String.init) ?? "–") } ?? "会话 / 树")
+                .frame(width: 66)
+            let label = row.map { $0.category + " · " + $0.outcome } ?? "读取结果"
+            Text(label).frame(maxWidth: .infinity, alignment: .leading).help(label)
+            Text(row.map { String(format: "%.1f", $0.milliseconds) } ?? "毫秒")
+                .frame(width: 62, alignment: .trailing)
+        }
+        .font(.system(size: 13, weight: row == nil ? .semibold : .regular).monospacedDigit())
+        .lineLimit(1).padding(.horizontal, 15).frame(height: 35)
     }
 }
 
@@ -352,24 +399,60 @@ private struct SettingsSwitch: View {
                 Text(detail).font(Ink.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
-            Toggle(title, isOn: $value).toggleStyle(ScopeSwitchStyle()).labelsHidden()
-                .accessibilityLabel(title).accessibilityHint(detail)
+            ScopeSwitch(title: title, detail: detail, value: $value).frame(width: 42, height: 25)
         }.padding(.horizontal, 15).padding(.vertical, 13)
     }
 }
 
-private struct ScopeSwitchStyle: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isOn.toggle() } label: {
-            Capsule().fill(configuration.isOn ? Ink.focus : Color(nsColor: .scope(0x969eac, 0x656e7e)))
-                .frame(width: 42, height: 25)
-                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                    Circle().fill(.white).padding(2.5)
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
-        }
-        .buttonStyle(.plain).accessibilityValue(configuration.isOn ? "开" : "关")
+/// Native switch semantics, full-track hit target and a persistent on-color in inactive windows.
+final class SettingsSwitchButton: NSButton {
+    var apply: ((Bool) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setButtonType(.switch)
+        title = ""
+        isBordered = false
+        target = self
+        action = #selector(changed)
+        focusRingType = .exterior
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 42, height: 25) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 13, yRadius: 13).fill()
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let on = state == .on
+        let tint = on ? NSColor.scope(0x4168d7, 0x426ad7) : .scope(0x969eac, 0x656e7e)
+        tint.withAlphaComponent(isEnabled ? (isHighlighted ? 0.83 : 1) : 0.46).setFill()
+        drawFocusRingMask()
+        let side = bounds.height - 5
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: CGRect(x: on ? bounds.maxX - side - 2.5 : 2.5, y: 2.5, width: side, height: side)).fill()
+    }
+
+    @objc private func changed() { apply?(state == .on) }
+}
+
+private struct ScopeSwitch: NSViewRepresentable {
+    let title: String
+    let detail: String
+    @Binding var value: Bool
+
+    func makeNSView(context: Context) -> SettingsSwitchButton { SettingsSwitchButton(frame: .zero) }
+
+    func updateNSView(_ button: SettingsSwitchButton, context: Context) {
+        button.setAccessibilityLabel(title)
+        button.setAccessibilityHelp(detail)
+        button.toolTip = detail
+        button.isEnabled = context.environment.isEnabled
+        button.state = value ? .on : .off
+        button.apply = { [binding = $value] changed in binding.wrappedValue = changed }
+        button.needsDisplay = true
     }
 }
 

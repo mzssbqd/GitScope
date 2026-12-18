@@ -19,25 +19,46 @@ final class BrowserState {
     var compactDetail = false
     var showingSidebar = true
     var sessionPanel = false
+    private var automaticTree: Worktree?
 
     func select(_ tree: Worktree, model: ScopeModel, page: DetailPage = .changes) {
+        automaticTree = nil
         self.page = page
         if model.browsing != tree {
             fileQuery = ""
+            history.clear()
+            cachedPatch = false
             selectedFile = nil
             compactDetail = false
         }
         model.browse(tree)
     }
 
-    /// Fill an empty browser after cold launch, but never move a user-selected inspector.
+    /// Only an automatically displayed inspector follows subsequent session changes.
+    /// Picking a repository in the sidebar leaves it open independently of the status item.
     func selectInitial(_ model: ScopeModel) {
-        guard model.browsing == nil, model.focus.phase != .identifying else { return }
-        if let tree = model.focus.targets.first {
-            select(tree, model: model)
-        } else if model.focus.phase != .choice, let tree = model.library.projects.flatMap(\.trees).first(where: model.library.allows) {
-            select(tree, model: model)
+        guard model.browsing == nil || model.browsing == automaticTree else { return }
+        if model.focus.phase == .ready, let tree = model.focus.targets.first {
+            if tree != model.browsing { follow(tree, model: model) }
+        } else {
+            if model.browsing != nil {
+                model.browse(nil)
+                automaticTree = nil
+                history.clear()
+            }
+            if model.focus.phase == .inactive, let tree = model.library.projects.flatMap(\.trees).first(where: model.library.allows) {
+                select(tree, model: model, page: page)
+            }
         }
+    }
+
+    func follow(_ tree: Worktree, model: ScopeModel) {
+        select(tree, model: model, page: page)
+        if model.browsing == tree { automaticTree = tree }
+    }
+
+    func inspectingManually(_ model: ScopeModel) -> Bool {
+        model.browsing != nil && model.browsing != automaticTree
     }
 }
 
@@ -159,6 +180,7 @@ struct OverviewView: View {
                     IconButton("在 Finder 中显示", "folder") { SystemAction.reveal(tree.root) }
                 }
                 IconButton("刷新 ⌘R", "arrow.clockwise") {
+                    if browser.page == .history { browser.history.refresh(allLocal: browser.history.allLocal) }
                     model.poll(refresh: true)
                     model.refreshOverview(force: true)
                 }.keyboardShortcut("r")
@@ -183,8 +205,8 @@ struct OverviewView: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help("核对会话、选择仓库或切换工作树")
             Spacer(minLength: 0)
-            if let tree = model.focus.targets.first, tree != model.browsing {
-                Button("查看跟随目标") { browser.select(tree, model: model) }
+            if let tree = model.focus.targets.first, browser.inspectingManually(model) {
+                Button(tree == model.browsing ? "继续跟随" : "查看跟随目标") { browser.follow(tree, model: model) }
                     .buttonStyle(ScopeButtonStyle(compact: true))
             }
             if let tree = model.browsing, let snapshot = model.snapshots[tree] {
@@ -205,7 +227,7 @@ struct OverviewView: View {
                     Text(session.name ?? session.cwd).lineLimit(2).foregroundStyle(Ink.muted)
                     CandidateSelector(model: model, session: session, actions: actions)
                         .id(session.key)
-                }.frame(maxWidth: 548).padding(24).frame(maxWidth: .infinity)
+                }.frame(maxWidth: 548).padding(22).island().frame(maxWidth: .infinity)
             }
         } else {
             VStack(spacing: 19) {
@@ -452,7 +474,7 @@ private struct SidebarTree: View {
         let summary = model.overviewStatus(tree)
         let selected = model.browsing == tree
         let pinned = model.library.pinned == tree
-        Button { select(.changes) } label: {
+        Button { select(browser.page) } label: {
             HStack(spacing: 11) {
                 RepositoryIcon(tree: tree, side: 45)
                 VStack(alignment: .leading, spacing: 5) {
@@ -525,10 +547,10 @@ private struct SessionPanel: View {
             }
             if let session = model.focus.session {
                 Text(session.name ?? "本地会话").font(.headline).lineLimit(2)
-                Text(session.cwd).font(Ink.mono).foregroundStyle(Ink.muted).lineLimit(2)
+                Text(session.cwd).font(Ink.mono).foregroundStyle(Ink.muted).lineLimit(1)
                     .truncationMode(.middle).help(session.cwd).textSelection(.enabled)
                 if !model.focus.evidence.isEmpty {
-                    Text(model.focus.evidence).font(.callout).foregroundStyle(Ink.muted)
+                    Text(model.focus.evidence).font(.callout).foregroundStyle(Ink.muted).lineLimit(2).help(model.focus.evidence)
                 }
             }
             if let session = model.focus.session, model.inPicker || model.focus.phase == .choice {
@@ -540,7 +562,7 @@ private struct SessionPanel: View {
                         LazyVStack(spacing: 6) {
                             ForEach(model.focus.targets) { tree in
                                 Button {
-                                    browser.select(tree, model: model)
+                                    browser.follow(tree, model: model)
                                     dismiss()
                                 } label: {
                                     TreeSnippet(model: model, tree: tree, relativeTo: model.focus.session?.cwd, focused: true)
@@ -561,7 +583,7 @@ private struct SessionPanel: View {
                     }
                 }.buttonStyle(ScopeButtonStyle(kind: .primary))
             }
-        }.padding(22).frame(width: 468).background(Ink.paper)
+        }.padding(20).frame(width: 468).background(Ink.paper)
             .onDisappear { if model.inPicker { model.closePicker() } }
     }
 }

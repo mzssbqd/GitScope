@@ -55,6 +55,50 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(stub.changes, 3)
     }
 
+    @MainActor
+    func testGraphSearchKeepsParentEdgesAndReleasesDetailsOnScopeChange() {
+        let graph = HistoryReader()
+        let first = Commit(hash: "aa124ab32", parents: ["bb34"], author: "Sonny", date: .now,
+                           subject: "feat: 调整界面", refs: ["refs/heads/feature/历史图"])
+        let second = Commit(hash: "bb34", parents: [], author: "Sonny", date: .now, subject: "init")
+        let original = CommitGraph.rows(for: [first, second])
+        graph.rows = original
+        for term in ["历史图", "Feat", "AA12", "界面"] {
+            graph.query = term
+            XCTAssertEqual(graph.matches, [first.hash])
+        }
+        graph.query = "sonny"
+        XCTAssertEqual(graph.cursor, first.hash)
+        graph.step(-1)
+        XCTAssertEqual(graph.cursor, second.hash)
+        graph.step(1)
+        XCTAssertEqual(graph.cursor, first.hash)
+        XCTAssertEqual(graph.rows, original)
+        graph.select(first)
+        graph.details = CommitDetails(body: "正文", files: [], truncated: false)
+        graph.select(second)
+        XCTAssertNil(graph.details)
+        graph.refresh(allLocal: true)
+        XCTAssertTrue(graph.allLocal)
+        XCTAssertTrue(graph.rows.isEmpty)
+        XCTAssertTrue(graph.query.isEmpty)
+        XCTAssertNil(graph.selected)
+    }
+
+    @MainActor
+    func testReadingScaleIncreasesGraphAndDiffSizesTogether() {
+        let prefs = Preferences(nil)
+        XCTAssertEqual(prefs.readingSize, .normal)
+        let sizes = ReadingSize.allCases
+        for (smaller, bigger) in zip(sizes, sizes.dropFirst()) {
+            XCTAssertLessThan(smaller.title, bigger.title)
+            XCTAssertLessThan(smaller.meta, bigger.meta)
+            XCTAssertLessThan(smaller.line, bigger.line)
+            XCTAssertLessThan(smaller.code, bigger.code)
+            XCTAssertGreaterThan(bigger.line, bigger.title + bigger.meta + 20)
+        }
+    }
+
     func testPatchPagingNeverCorruptsUnicode() {
         let text = String(repeating: "+状态ツリー🧭\n-🙂 abcdefghij\n", count: 2_000) + String(repeating: "💡", count: 9_999)
         let result = PatchPages(text, truncated: true, size: 241)
