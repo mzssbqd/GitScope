@@ -394,12 +394,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             if model.focus.targets == [target] { browser.follow(target, model: model) }
             else { browser.select(target, model: model, page: page) }
         } else { browser.selectInitial(model) }
-        if !model.overviewVisible { model.setOverviewVisible(true) }
         if overviewWindow == nil {
             overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1160, height: 735),
                                     minimum: NSSize(width: 760, height: 545),
                                     content: OverviewView(model: model, browser: browser, actions: actions))
         }
+        // Size the empty host first. Mount the browser only when the window has its final frame.
+        if !model.overviewVisible { model.setOverviewVisible(true) }
         present(overviewWindow)
     }
 
@@ -430,10 +431,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         window.tabbingMode = .disallowed
         window.delegate = self
         window.contentMinSize = minimum
-        let host = NSHostingController(rootView: content)
+        let host = NSHostingView(rootView: content)
         host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(size)
+        host.autoresizingMask = [.width, .height]
+        window.contentView = host
         if verification {
             window.ignoresMouseEvents = true
             window.alphaValue = 0

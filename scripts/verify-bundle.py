@@ -457,6 +457,44 @@ def stress_windows(executable, fixture, rounds):
         client.finish()
 
 
+def recreate_windows(executable, fixture, rounds):
+    """Measure the full path through the first patch after the window has been released."""
+    client = Client(executable, fixture)
+    result = {"revision": client.ready["revision"], "samples": []}
+    try:
+        client.target("Aurora", "main")
+        for index in range(rounds):
+            small = index % 2 == 0
+            count = 3 if small else 5001
+            fixture.select("A" if small else "L")
+            if index:
+                time.sleep(2.34)
+            state = client.target("Aurora" if small else "Wide", "main")
+            assert state["dirty"] == [count], state
+            assert not memory(client)["windowRetained"]
+            client.query("metrics")
+            start = time.perf_counter()
+            launch = client.query("overview")
+            assert launch["orderedOverview"] and launch["invisible"]
+            client.wait(lambda r: r.get("rows") == count)
+            rows = 1000 * (time.perf_counter() - start)
+            client.wait(lambda r: r.get("patch"))
+            ready = 1000 * (time.perf_counter() - start)
+            time.sleep(.2)
+            timer = client.query("metrics")
+            result["samples"].append(dict(files=count, initial=round(launch["elapsed"], 2),
+                                          rows=round(rows, 2), ready=round(ready, 2),
+                                          gap=round(timer["maxInterval"], 2),
+                                          over50=timer["over50"], over100=timer["over100"]))
+            client.query("close")
+        time.sleep(2.4)
+        result["after"] = memory(client)
+        assert not result["after"]["windowRetained"]
+        return result
+    finally:
+        client.finish()
+
+
 def exercise(executable, fixture, options):
     result = {}
     roots = (fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large, *fixture.clones.values())
@@ -788,8 +826,11 @@ def main():
     parser.add_argument("--background-rounds", type=int, default=0,
                         help="even count of additional switches with commits to the inactive checkout")
     parser.add_argument("--capture", type=Path)
-    parser.add_argument("--profile-windows", type=int, default=0,
-                        help="separate nonactivating window lifecycle profile, at least 2 rounds")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--profile-windows", type=int, default=0,
+                         help="separate nonactivating window lifecycle profile, at least 2 rounds")
+    profile.add_argument("--recreate-windows", type=int, default=0,
+                         help="alternate small and large worktrees after window release, at least 2 rounds")
     parser.add_argument("--check-entries", action="store_true",
                         help="temporarily display the test process's menu and Dock entries; windows remain hidden")
     args = parser.parse_args()
@@ -797,7 +838,7 @@ def main():
         parser.error("at least two switches and one second of idle sampling required")
     if args.background_rounds < 0 or args.background_rounds % 2:
         parser.error("--background-rounds must be zero or a positive even number")
-    if args.profile_windows and args.profile_windows < 2:
+    if any(n and n < 2 for n in (args.profile_windows, args.recreate_windows)):
         parser.error("at least two window repetitions required")
     if args.capture:
         args.capture.mkdir(parents=True, exist_ok=True)
@@ -808,8 +849,12 @@ def main():
         root = Path(directory)
         fixture = Fixture(root)
         try:
-            result = (stress_windows(executable, fixture, args.profile_windows) if args.profile_windows
-                      else exercise(executable, fixture, args))
+            if args.profile_windows:
+                result = stress_windows(executable, fixture, args.profile_windows)
+            elif args.recreate_windows:
+                result = recreate_windows(executable, fixture, args.recreate_windows)
+            else:
+                result = exercise(executable, fixture, args)
             print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
         finally:
             fixture.close()

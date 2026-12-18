@@ -63,6 +63,7 @@ final class BrowserState {
 }
 
 struct OverviewView: View {
+    @State private var mountInspector = false
     let model: ScopeModel
     @Bindable var browser: BrowserState
     let actions: WindowActions
@@ -115,7 +116,14 @@ struct OverviewView: View {
                 }.padding(.vertical, 6).padding(.horizontal, 18).island(radius: 15)
             }
             Group {
-                if let tree = model.browsing { inspector(tree) }
+                if !mountInspector {
+                    // Let the navigation and repository header appear before mounting
+                    // the AppKit table and its first diff editor on a new window.
+                    Ink.paper.island().task {
+                        await Task.yield()
+                        if !Task.isCancelled { mountInspector = true }
+                    }
+                } else if let tree = model.browsing { inspector(tree) }
                 else { welcome }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             sessionStrip
