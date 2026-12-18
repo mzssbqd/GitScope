@@ -18,23 +18,23 @@ extension NSColor {
 }
 
 enum Ink {
-    static let paper = Color(nsColor: .scope(0xfffefd, 0x1e1e1e))
-    static let canvas = Color(nsColor: .scope(0xf8f7f5, 0x181818))
-    static let sidebar = Color(nsColor: .scope(0xf6f5f2, 0x191919))
-    static let inset = Color(nsColor: .scope(0xefeeeb, 0x2b2b2a))
-    static let edge = Color(nsColor: .scope(0xdeddda, 0x3b3b39))
-    static let main = Color(nsColor: .scope(0x222220, 0xf5f4f1))
-    static let muted = Color(nsColor: .scope(0x605f5c, 0xbfbeb8))
-    static let subtle = Color(nsColor: .scope(0x6d6c68, 0xacaca6))
-    static let accent = Color(nsColor: .scope(0xa3370c, 0xffaa85))
-    static let marker = Color(nsColor: .scope(0xe35b26, 0xff8957))
-    static let selected = Color(nsColor: .scope(0xf8e9df, 0x3e2d25))
-    static let teal = Color(nsColor: .scope(0x14604c, 0x82dbb5))
-    static let gold = Color(nsColor: .scope(0x824909, 0xffc574))
-    static let red = Color(nsColor: .scope(0xaf303e, 0xff99a0))
-    static let violet = Color(nsColor: .scope(0x69439b, 0xd6baff))
-    static let graphite = Color(nsColor: .scope(0x262624))
-    static let flame = Color(nsColor: .scope(0xff8756))
+    static let paper = Color(nsColor: .scope(0xffffff, 0x0d1117))
+    static let canvas = Color(nsColor: .scope(0xf6f8fa, 0x151b23))
+    static let sidebar = canvas
+    static let inset = Color(nsColor: .scope(0xeff2f5, 0x212830))
+    static let edge = Color(nsColor: .scope(0xd1d9e0, 0x30363d))
+    static let main = Color(nsColor: .scope(0x1f2328, 0xf0f6fc))
+    static let muted = Color(nsColor: .scope(0x59636e, 0xb1bac4))
+    static let subtle = Color(nsColor: .scope(0x636c76, 0x9198a1))
+    static let accent = Color(nsColor: .scope(0x075cbd, 0x79c0ff))
+    static let selected = Color(nsColor: .scope(0xeaeef2, 0x262e38))
+    static let green = Color(nsColor: .scope(0x116329, 0x56d364))
+    static let gold = Color(nsColor: .scope(0x805300, 0xe3b341))
+    static let red = Color(nsColor: .scope(0xb5212d, 0xff7b72))
+    static let violet = Color(nsColor: .scope(0x6e40c9, 0xd2a8ff))
+    static let graphite = Color(nsColor: .scope(0x24292f))
+    static let branch = Color(nsColor: .scope(0x1a7f37, 0x3fb950))
+    static let logoGreen = Color(nsColor: .scope(0x56d364))
     static let headline = Font.system(size: 21, weight: .bold)
     static let caption = Font.system(size: 12.5, weight: .medium)
     static let mono = Font.system(size: 12.5, weight: .medium, design: .monospaced)
@@ -72,10 +72,10 @@ struct ScopeMark: View {
             stem.addLine(to: .init(x: 12, y: 10))
             stem.move(to: .init(x: 12, y: 20))
             stem.addCurve(to: .init(x: 21, y: 12), control1: .init(x: 12, y: 15), control2: .init(x: 21, y: 17))
-            c.stroke(stem, with: .color(Ink.flame), lineWidth: 2.2)
+            c.stroke(stem, with: .color(Ink.logoGreen), lineWidth: 2.2)
             for point in [CGPoint(x: 12, y: 10), CGPoint(x: 12, y: 21), CGPoint(x: 21, y: 12)] {
                 c.fill(Path(ellipseIn: CGRect(x: point.x - 2.45, y: point.y - 2.45, width: 4.9, height: 4.9)),
-                       with: .color(Ink.flame))
+                       with: .color(Ink.logoGreen))
             }
         }.frame(width: side, height: side).accessibilityHidden(true)
     }
@@ -109,7 +109,7 @@ struct ScopeSearch: View {
             }
         }.font(.system(size: 13.5)).padding(.horizontal, 12).frame(height: 32)
             .background(Ink.paper, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Ink.marker : Ink.edge, lineWidth: focused ? 1.5 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Ink.accent : Ink.edge, lineWidth: focused ? 1.5 : 1))
     }
 }
 

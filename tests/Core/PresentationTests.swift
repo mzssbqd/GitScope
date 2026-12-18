@@ -111,7 +111,7 @@ final class PresentationTests: XCTestCase {
             var samples: [[CGFloat]] = []
             try XCTUnwrap(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
                 for color in [Ink.paper, Ink.inset, Ink.selected, Ink.main, Ink.muted, Ink.accent,
-                              Ink.teal, Ink.gold, Ink.violet, Ink.red] {
+                              Ink.green, Ink.gold, Ink.violet, Ink.red] {
                     guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { continue }
                     samples.append([rgb.redComponent, rgb.greenComponent, rgb.blueComponent])
                 }
@@ -158,6 +158,27 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(result.pages.joined(), text)
         XCTAssertTrue(result.pages.allSatisfy { !$0.isEmpty && $0.utf8.count <= 241 })
         XCTAssertTrue(result.truncated)
+    }
+
+    @MainActor
+    func testChangeColorsDescribeGitOperationsIndependentlyOfStaging() {
+        let cases: [(String, String, Color, String)] = [
+            ("A", ".", Ink.green, "新增"), ("?", "?", Ink.green, "未跟踪"),
+            ("C", ".", Ink.green, "复制"), ("R", ".", Ink.violet, "重命名"),
+            ("M", ".", Ink.gold, "修改"), (".", "M", Ink.gold, "修改"),
+            ("D", ".", Ink.red, "删除"), (".", "D", Ink.red, "删除"),
+            ("M", "D", Ink.red, "删除"), ("U", "U", Ink.red, "合并冲突")
+        ]
+        for (index, working, color, label) in cases {
+            let file = FileChange(rawPath: Data("file".utf8), index: index, working: working)
+            let status = file.status
+            XCTAssertEqual(status.label, label)
+            XCTAssertEqual(status.color, color, index + working)
+            XCTAssertNotNil(NSImage(systemSymbolName: status.symbol, accessibilityDescription: nil))
+        }
+        let replacement = FileChange(rawPath: Data("file".utf8), index: "D", working: ".", alsoUntracked: true)
+        XCTAssertEqual(replacement.status.color, Ink.muted)
+        XCTAssertEqual(replacement.description, "已暂存删除 · 新文件未跟踪")
     }
 
     func testFilePresentationDistinguishesStatusesAndUnusualPaths() {

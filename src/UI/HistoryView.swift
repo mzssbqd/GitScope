@@ -268,7 +268,7 @@ private struct CommitRow: View {
 
     @ViewBuilder private var relation: some View {
         if commit.parents.count > 1 {
-            Label("合并", systemImage: "arrow.triangle.merge").foregroundStyle(Ink.teal)
+            Label("合并", systemImage: "arrow.triangle.merge").foregroundStyle(Ink.violet)
                 .fontWeight(.medium).fixedSize()
         } else if commit.parents.isEmpty {
             Text("根提交").foregroundStyle(Ink.violet).fixedSize()
@@ -341,7 +341,7 @@ private struct ReferenceLabel: View {
     private var remote: Bool { ref.hasPrefix("refs/remotes/") }
     var body: some View {
         let name = ref.split(separator: "/", maxSplits: 2).last.map(String.init) ?? ref
-        let color = tag ? Ink.gold : remote ? Ink.violet : Ink.teal
+        let color = tag ? Ink.gold : remote ? Ink.violet : Ink.green
         HStack(spacing: 5) {
             Image(systemName: tag ? "tag.fill" : remote ? "cloud" : "arrow.triangle.branch")
             Text(name).lineLimit(1).truncationMode(.middle)
@@ -469,7 +469,7 @@ struct LineCounts: View {
     var meta: CGFloat = 13.5
     var body: some View {
         HStack(spacing: 8) {
-            Text("+\(added)").foregroundStyle(Ink.teal)
+            Text("+\(added)").foregroundStyle(Ink.green)
             Text("−\(removed)").foregroundStyle(Ink.red)
         }.font(.system(size: meta, weight: .semibold, design: .monospaced)).fixedSize()
             .accessibilityElement(children: .ignore).accessibilityLabel("新增 \(added) 行，删除 \(removed) 行")
@@ -532,7 +532,7 @@ struct RelatedTreesView: View {
 
     private func entry(_ row: TreeListing) -> some View {
         let current = samePath(row.path, snapshot.tree.root)
-        let tone = row.prunable ? Ink.red : current ? Ink.accent : Ink.teal
+        let tone = row.prunable ? Ink.red : current ? Ink.accent : Ink.green
         return HStack(spacing: 14) {
             Image(systemName: row.prunable ? "exclamationmark.triangle" : row.locked ? "lock" : "arrow.triangle.branch")
                 .font(.system(size: 19, weight: .semibold)).foregroundStyle(tone)

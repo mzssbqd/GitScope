@@ -116,8 +116,8 @@ struct CommitGraphCell: View {
     private func x(_ lane: Int) -> CGFloat { 15 + columns.spacing * CGFloat(min(lane, limit)) }
 
     private static let colors: [Color] = [
-        Ink.marker, Ink.teal, Ink.violet, Ink.gold,
-        Color(nsColor: .scope(0xc23572, 0xff8ac7)), Color(nsColor: .scope(0x73594f, 0xd8b19b)),
+        Ink.branch, Ink.violet, Ink.accent, Ink.gold,
+        Color(nsColor: .scope(0xc23572, 0xff8ac7)), Color(nsColor: .scope(0x096f73, 0x56d4dd)),
         Color(nsColor: .scope(0x51780e, 0xb0d866)), Ink.red
     ]
     private func color(_ index: Int) -> Color { Self.colors[index % Self.colors.count] }

@@ -173,7 +173,7 @@ struct OverviewView: View {
                         } label: {
                             HStack(spacing: 7) {
                                 Image(systemName: page.icon).font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(current ? Ink.accent : Ink.muted)
+                                    .foregroundStyle(current ? Ink.main : Ink.muted)
                                 Text(page.label)
                                 if page == .changes, let count = model.overviewStatus(tree)?.fileCount, count > 0 {
                                     Text(count > 999 ? "999+" : String(count))
@@ -187,7 +187,7 @@ struct OverviewView: View {
                             .foregroundStyle(current ? Ink.main : Ink.muted)
                             .padding(.horizontal, narrow ? 8 : 12).frame(height: 56)
                             .overlay(alignment: .bottom) {
-                                if current { Capsule().fill(Ink.marker).frame(height: 3) }
+                                if current { Capsule().fill(Ink.main).frame(height: 2) }
                             }
                             .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
@@ -355,10 +355,10 @@ struct ProjectSidebar: View {
                     let current = browser.filter == option
                     Button { browser.filter = option } label: {
                         Text(option.rawValue).font(.system(size: 13.5, weight: current ? .semibold : .medium))
-                            .foregroundStyle(current ? Ink.accent : Ink.muted)
+                            .foregroundStyle(current ? Ink.main : Ink.muted)
                             .frame(maxWidth: .infinity).frame(height: 42).contentShape(Rectangle())
                             .overlay(alignment: .bottom) {
-                                if current { Capsule().fill(Ink.marker).frame(width: 40, height: 3) }
+                                if current { Capsule().fill(Ink.main).frame(width: 40, height: 2) }
                             }
                     }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
                 }
@@ -470,7 +470,7 @@ private struct SidebarTree: View {
                                     .background(color.opacity(0.1), in: Capsule())
                             } else if !summary.isBare {
                                 Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Ink.teal)
+                                    .foregroundStyle(Ink.green)
                             }
                         } else if model.loading.contains(tree) { ProgressView().controlSize(.mini) }
                     }.frame(height: 20)
@@ -480,7 +480,7 @@ private struct SidebarTree: View {
                             .font(.system(size: 13.5)).lineLimit(1).truncationMode(.middle)
                     }.foregroundStyle(Ink.muted)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, 10).frame(height: 58).foregroundStyle(selected ? Ink.accent : Ink.main)
+            }.padding(.horizontal, 10).frame(height: 58).foregroundStyle(Ink.main)
                 .background(selected ? Ink.selected : hovered ? Ink.inset : .clear,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
@@ -513,7 +513,7 @@ private struct SessionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 9) {
-                Image(systemName: model.focus.symbol).foregroundStyle(Ink.teal)
+                Image(systemName: model.focus.symbol).foregroundStyle(Ink.green)
                 Text(model.focus.shortTitle).font(.title3.bold())
                 Spacer()
                 Button("完成") { dismiss() }.buttonStyle(ScopeButtonStyle(compact: true)).keyboardShortcut(.cancelAction)

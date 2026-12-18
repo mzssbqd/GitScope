@@ -243,7 +243,7 @@ struct HashButton: View {
         } label: {
             Text(copied ? "已复制" : commit.shortHash)
                 .font(.system(size: pointSize, weight: .medium, design: .monospaced))
-                .foregroundStyle(copied ? Ink.teal : Ink.muted)
+                .foregroundStyle(copied ? Ink.green : Ink.muted)
         }.buttonStyle(.plain)
         .help("复制完整哈希 · " + commit.hash)
         .accessibilityLabel("复制提交哈希 " + commit.shortHash)
