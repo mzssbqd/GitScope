@@ -78,13 +78,15 @@ struct FileChangesView: View {
                                 }.buttonStyle(.link).padding(.horizontal, 15).frame(height: 36)
                                 Hairline()
                                 diff
-                            }.island()
-                        } else { files(compact: true).island() }
+                            }
+                        } else { files(compact: true) }
                     } else {
-                        HStack(spacing: 9) {
+                        HStack(spacing: 0) {
                             files(compact: false)
-                                .frame(width: min(307, max(230, proxy.size.width * 0.33))).island()
-                            diff.frame(maxWidth: .infinity, maxHeight: .infinity).island()
+                                .frame(width: min(310, max(228, proxy.size.width * 0.276)))
+                                .background(Ink.sidebar)
+                            Hairline(vertical: true)
+                            diff.frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                 }
@@ -107,8 +109,7 @@ struct FileChangesView: View {
         VStack(spacing: 13) {
             Spacer(minLength: 0)
             Image(systemName: snapshot.tree.isBare ? "archivebox.fill" : "checkmark.circle.fill")
-                .font(.system(size: 53)).foregroundStyle(Ink.teal)
-                .frame(width: 92, height: 92).background(Ink.teal.opacity(0.085), in: Circle())
+                .font(.system(size: 38, weight: .medium)).foregroundStyle(Ink.teal)
             Text(snapshot.headline).font(.system(size: 22, weight: .bold))
             if let commit = snapshot.commits.first {
                 Text(commit.subject.singleLine).font(.system(size: 16, weight: .medium)).lineLimit(2)
@@ -123,18 +124,18 @@ struct FileChangesView: View {
                 }.buttonStyle(ScopeButtonStyle(kind: .primary)).padding(.top, 9)
             } else { Text("尚无提交").foregroundStyle(Ink.muted) }
             Spacer(minLength: 0)
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity).island()
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func files(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("文件改动").font(.system(size: 17, weight: .semibold))
-                Spacer()
-                Text("\(items.count) 项").font(.system(size: 13.5)).foregroundStyle(Ink.muted)
-            }.padding(.horizontal, 16).frame(height: 50)
-            ScopeSearch(placeholder: "按路径筛选文件", query: $browser.fileQuery)
-                .padding(.horizontal, 11).padding(.bottom, 9)
+            HStack(spacing: 8) {
+                ScopeSearch(placeholder: "筛选文件", query: $browser.fileQuery)
+                if !query.term.isEmpty || items.count > 999 {
+                    Text("\(items.count)").font(Ink.caption).monospacedDigit()
+                        .foregroundStyle(Ink.muted).fixedSize().help("当前列表的改动文件数")
+                }
+            }.padding(.horizontal, 13).frame(height: 57)
             Hairline()
             if items.isEmpty {
                 if completed == query {
@@ -148,31 +149,16 @@ struct FileChangesView: View {
                     browser.compactDetail = compact
                 }.padding(.vertical, 6)
             }
-            if snapshot.files.count <= 4 && !snapshot.commits.isEmpty {
-                Hairline()
-                Button { browser.page = .history } label: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("最近提交").font(.system(size: 14, weight: .semibold))
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Ink.blue)
-                        }
-                        ForEach(snapshot.commits.prefix(2)) { commit in
-                            HStack(spacing: 7) {
-                                Text(commit.shortHash).font(Ink.mono).foregroundStyle(Ink.blue)
-                                Text(commit.subject.singleLine).font(.system(size: 13)).lineLimit(1).help(commit.subject)
-                            }
-                        }
-                    }.padding(15).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("查看提交图")
-            }
         }
     }
 
     @ViewBuilder private var diff: some View {
         if let selected {
-            DiffPane(git: git, snapshot: snapshot, change: selected, browser: browser, preferences: preferences)
-                .id(selected.id)
+            GeometryReader { proxy in
+                DiffPane(git: git, snapshot: snapshot, change: selected, browser: browser,
+                         preferences: preferences, wide: proxy.size.width >= 590)
+                    .id(selected.id)
+            }
         } else {
             Label("选择文件查看差异", systemImage: "doc.text.magnifyingglass")
                 .font(.system(size: 15)).foregroundStyle(Ink.muted)
@@ -233,6 +219,7 @@ private struct DiffPane: View {
     let change: FileChange
     @Bindable var browser: BrowserState
     let preferences: Preferences
+    let wide: Bool
     @State private var content: PatchPages.Result?
     @State private var currentPage = 0
     @State private var copied = false
@@ -255,11 +242,15 @@ private struct DiffPane: View {
                             browser.cachedPatch = false
                         }
                         ScopeChoice(label: "已暂存", selected: staged) { browser.cachedPatch = true }
-                    }.padding(3).frame(width: 137).background(Ink.inset, in: Capsule())
-                } else {
+                    }.padding(3).frame(width: 137).background(Ink.inset, in: RoundedRectangle(cornerRadius: 10))
+                } else if !wide {
                     ScopeBadge(text: change.description, color: change.color)
                 }
-            }.padding(.horizontal, 15).frame(height: 53)
+                if wide, case .patch(let patch) = content {
+                    Hairline(vertical: true).frame(height: 19).padding(.horizontal, 3)
+                    controls(patch, expanded: false)
+                }
+            }.padding(.horizontal, 16).frame(height: 57)
             Hairline()
             switch content {
             case nil:
@@ -292,30 +283,37 @@ private struct DiffPane: View {
         }
     }
 
+    private func controls(_ patch: PatchPages, expanded: Bool) -> some View {
+        let raw = browser.rawPatch || !patch.layout.hasHunks
+        return HStack(spacing: 8) {
+            if let added = patch.layout.additions, let removed = patch.layout.deletions {
+                LineCounts(added: added, removed: removed)
+            } else {
+                Text(patch.layout.exceededLimit ? "大补丁 · 原文" : "差异")
+                    .font(Ink.caption).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+            if expanded { Spacer(minLength: 0) }
+            if patch.layout.hasHunks {
+                Button(raw ? "行号视图" : "原文") {
+                    browser.rawPatch.toggle()
+                }.buttonStyle(.plain).foregroundStyle(Ink.blue).fixedSize().help(raw ? "查看前后行号和增删" : "查看原始补丁")
+            }
+            ReadingSizeControl(preferences: preferences)
+            IconButton(patch.truncated ? "复制当前已读取的原文" : "复制原始补丁", copied ? "checkmark" : "doc.on.doc") {
+                SystemAction.copy(patch.pages.joined())
+                copied = true
+            }.foregroundStyle(copied ? Ink.teal : Ink.blue)
+        }
+    }
+
     private func preview(_ patch: PatchPages) -> some View {
         let raw = browser.rawPatch || !patch.layout.hasHunks
         let count = raw ? patch.pages.count : (patch.layout.lines.count + DiffTextView.pageLength - 1) / DiffTextView.pageLength
         let page = min(currentPage, max(0, count - 1))
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                if let added = patch.layout.additions, let removed = patch.layout.deletions {
-                    LineCounts(added: added, removed: removed)
-                } else {
-                    Text(patch.layout.exceededLimit ? "大补丁 · 原文" : "差异")
-                        .font(Ink.caption).foregroundStyle(Ink.muted).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if patch.layout.hasHunks {
-                    Button(raw ? "行号视图" : "原文") {
-                        browser.rawPatch.toggle()
-                    }.buttonStyle(ScopeButtonStyle(compact: true)).help(raw ? "查看前后行号和增删" : "查看原始补丁")
-                }
-                ReadingSizeControl(preferences: preferences)
-                IconButton(patch.truncated ? "复制当前已读取的原文" : "复制原始补丁", copied ? "checkmark" : "doc.on.doc") {
-                    SystemAction.copy(patch.pages.joined())
-                    copied = true
-                }.foregroundStyle(copied ? Ink.teal : Ink.blue)
-            }.padding(.horizontal, 14).frame(height: 47)
+            if !wide {
+                controls(patch, expanded: true).padding(.horizontal, 14).frame(height: 44)
+            }
             if count > 0 {
                 DiffTextView(patch: patch, request: request, page: page, raw: raw, size: preferences.readingSize)
             }

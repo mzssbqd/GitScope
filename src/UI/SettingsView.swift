@@ -11,64 +11,56 @@ struct SettingsView: View {
     @State private var checking = false
 
     private let pages = [
-        ("通用", "slider.horizontal.3", "应用入口、外观与会话跟随"),
-        ("扫描范围", "folder.badge.gearshape", "管理允许位置和需要跳过的目录"),
-        ("会话绑定", "point.3.connected.trianglepath.dotted", "按会话管理工作树的选择"),
-        ("本机诊断", "waveform.path.ecg", "核对会话信号和 Git 读取状态")
+        ("通用", "slider.horizontal.3"),
+        ("扫描范围", "folder.badge.gearshape"),
+        ("会话绑定", "point.3.connected.trianglepath.dotted"),
+        ("本机诊断", "waveform.path.ecg")
     ]
 
     var body: some View {
-        HStack(spacing: 9) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    ScopeMark(side: 22).frame(width: 35, height: 35).background(Ink.focus, in: Circle())
-                    Text("设置").font(.system(size: 18, weight: .bold))
-                }.padding(.horizontal, 13).padding(.top, 45).padding(.bottom, 28)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("设置").font(.system(size: 18, weight: .semibold))
+                    .padding(.leading, 12).padding(.top, 46).padding(.bottom, 14)
                 ForEach(pages.indices, id: \.self) { index in
                     let selected = model.settingsPage == index
-                    Button {
-                        model.settingsPage = index
-                    } label: {
-                        HStack(spacing: 11) {
+                    Button { model.settingsPage = index } label: {
+                        HStack(spacing: 10) {
                             Image(systemName: pages[index].1).frame(width: 19)
                             Text(pages[index].0)
                             Spacer(minLength: 0)
                         }
                         .font(.system(size: 14.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? .white : Ink.main)
-                        .padding(.horizontal, 12).frame(height: 45)
-                        .background(selected ? Ink.focus : .clear, in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(selected ? Ink.blue : Ink.main)
+                        .padding(.horizontal, 12).frame(height: 38)
+                        .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).padding(.bottom, 5)
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Spacer()
                 Button(action: actions.exit) {
                     Label("退出 GitScope", systemImage: "power")
-                }.buttonStyle(ScopeButtonStyle(compact: true)).padding(.bottom, 18).padding(.leading, 10)
-                VStack(alignment: .leading, spacing: 6) {
-                    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-                    Text("GitScope  \(version)").font(.system(.callout, design: .rounded).bold())
-                    let revision = Bundle.main.infoDictionary?["GitScopeRevision"] as? String ?? ""
-                    Text(String(revision.prefix(12))).font(Ink.mono).foregroundStyle(Ink.muted)
-                }.padding(.leading, 12).padding(.bottom, 21)
-            }.foregroundStyle(Ink.main).padding(.horizontal, 11).frame(width: 182)
-                .island()
+                }.buttonStyle(.plain).padding(.leading, 12).padding(.bottom, 10)
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                let revision = Bundle.main.infoDictionary?["GitScopeRevision"] as? String ?? ""
+                Text("GitScope  \(version)").font(Ink.caption).foregroundStyle(Ink.muted)
+                    .help(revision).padding(.leading, 12).padding(.bottom, 20)
+            }.padding(.horizontal, 10).frame(width: 172).background(Ink.sidebar)
+            Hairline(vertical: true)
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(pages[model.settingsPage].0).font(Ink.headline).foregroundStyle(Ink.main)
-                    Text(pages[model.settingsPage].2).font(.callout).foregroundStyle(Ink.muted)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 21).padding(.vertical, 15).island()
+                Text(pages[model.settingsPage].0).font(Ink.headline)
+                    .frame(height: 54, alignment: .bottomLeading).padding(.leading, 6).padding(.bottom, 14)
                 Group {
-                switch model.settingsPage {
-                case 1: scanning
-                case 2: bindings
-                case 3: diagnostics
-                default: general
-                }
+                    switch model.settingsPage {
+                    case 1: scanning
+                    case 2: bindings
+                    case 3: diagnostics
+                    default: general
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.background(Ink.canvas)
+            }.padding(.horizontal, 16)
         }
-        .padding(8).background(Ink.canvas).foregroundStyle(Ink.main)
+        .background(Ink.canvas).foregroundStyle(Ink.main)
         .frame(minWidth: 740, minHeight: 510).ignoresSafeArea().tint(Ink.blue)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
@@ -78,7 +70,7 @@ struct SettingsView: View {
     private var general: some View {
         @Bindable var preferences = model.preferences
         return ScrollView {
-            VStack(alignment: .leading, spacing: 19) {
+            VStack(alignment: .leading, spacing: 13) {
                 settingGroup("应用入口") {
                     SettingsSwitch(title: "在菜单栏显示", detail: "从屏幕顶部查看分支、改动与最近提交",
                                    icon: "menubar.rectangle", tint: Ink.teal, value: $preferences.presence.menuBar)
@@ -88,7 +80,7 @@ struct SettingsView: View {
                     if preferences.presence.bothHidden {
                         Hairline()
                         HStack {
-                            Label("已隐藏两个入口。可从 Finder 重新打开 GitScope。", systemImage: "eye.slash")
+                            Label("两个入口均已隐藏。可从 Finder 重新打开。", systemImage: "eye.slash")
                                 .foregroundStyle(Ink.gold).font(.callout).fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Button("恢复两个入口") { preferences.presence = AppPresence() }
@@ -110,16 +102,20 @@ struct SettingsView: View {
                             }
                         }.padding(3).frame(width: 205).background(Ink.inset, in: RoundedRectangle(cornerRadius: 8))
                             .disabled(!preferences.presence.menuBar).opacity(preferences.presence.menuBar ? 1 : 0.5)
-                    }.padding(15)
-                }
-                settingGroup("外观") {
-                    HStack(spacing: 14) {
-                        ForEach(InterfaceTheme.allCases) { theme in
-                            Button { preferences.theme = theme } label: {
-                                ThemePreview(theme: theme, selected: theme == preferences.theme)
-                            }.buttonStyle(.plain).accessibilityAddTraits(theme == preferences.theme ? .isSelected : [])
-                        }
-                    }.padding(.horizontal, 17).padding(.vertical, 15)
+                    }.padding(.horizontal, 15).padding(.vertical, 10)
+                    Hairline()
+                    HStack {
+                        Text("外观").fontWeight(.medium)
+                        Spacer()
+                        HStack(spacing: 2) {
+                            ForEach(InterfaceTheme.allCases) { theme in
+                                ScopeChoice(label: theme.rawValue, symbol: theme == .system ? "circle.lefthalf.filled" :
+                                                (theme == .light ? "sun.max" : "moon"), selected: theme == preferences.theme) {
+                                    preferences.theme = theme
+                                }
+                            }
+                        }.padding(3).frame(width: 294).background(Ink.inset, in: RoundedRectangle(cornerRadius: 9))
+                    }.padding(.horizontal, 15).padding(.vertical, 9)
                 }
                 settingGroup("会话与启动") {
                     HStack {
@@ -141,9 +137,9 @@ struct SettingsView: View {
                                 Button("选择工作树…") { actions.overview(nil, .changes) }
                             }
                         }.buttonStyle(ScopeButtonStyle(compact: true))
-                    }.padding(15)
+                    }.padding(.horizontal, 15).padding(.vertical, 10)
                     Hairline()
-                    SettingsSwitch(title: "核对 Codex 窗口标题", detail: "标题与唯一会话名相符时标记为“当前会话”，需要辅助功能权限。",
+                    SettingsSwitch(title: "核对 Codex 窗口标题", detail: "标题与唯一会话名匹配时显示“当前会话”，需要辅助功能权限。",
                                    icon: "macwindow", tint: Ink.teal, value: $preferences.verifyTitle)
                         .onChange(of: preferences.verifyTitle) { _, _ in model.poll(refresh: true) }
                     if preferences.verifyTitle && model.windowInfo?.trusted != true {
@@ -169,7 +165,7 @@ struct SettingsView: View {
                 }
                 Label("只读本机 Git 状态。上游数据来自本地跟踪引用。", systemImage: "lock")
                     .font(.caption).foregroundStyle(Ink.muted)
-            }.padding(.horizontal, 3).padding(.top, 17).padding(.bottom, 24)
+            }.padding(.horizontal, 3).padding(.top, 2).padding(.bottom, 14)
         }
     }
 
@@ -178,14 +174,14 @@ struct SettingsView: View {
             Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Ink.main).padding(.leading, 14)
             VStack(alignment: .leading, spacing: 0) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .island(radius: 18)
+                .island(radius: 12)
         }
     }
 
     private func settingsList<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) { content() }
-                .padding(.horizontal, 3).padding(.top, 17).padding(.bottom, 24)
+                .padding(.horizontal, 3).padding(.top, 2).padding(.bottom, 14)
         }
     }
 
@@ -346,7 +342,7 @@ struct SettingsView: View {
                 }
                 Text("最近 100 条仅保存在内存中。首次读取耗时从发现路由起算，不含客户端写入延迟。")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            }.padding(17).island(radius: 18)
+            }.padding(17).island(radius: 12)
             VStack(spacing: 0) {
                 eventRow(nil).foregroundStyle(Ink.muted).background(Ink.inset)
                 Hairline()
@@ -361,10 +357,10 @@ struct SettingsView: View {
                         }
                     }
                 }
-            }.island(radius: 18)
+            }.island(radius: 12)
             Text("自然切换本地会话后，可核对匿名会话和工作树编号。自检只反映检查时的结果。")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 8)
-        }.padding(.top, 12)
+        }.padding(.bottom, 14)
     }
 
     private func eventRow(_ row: DiagnosticEvent?) -> some View {
@@ -393,14 +389,14 @@ private struct SettingsSwitch: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(tint)
-                .frame(width: 34, height: 34).background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+                .frame(width: 22)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Ink.main)
                 Text(detail).font(Ink.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
             ScopeSwitch(title: title, detail: detail, value: $value).frame(width: 42, height: 25)
-        }.padding(.horizontal, 15).padding(.vertical, 13)
+        }.padding(.horizontal, 15).padding(.vertical, 9)
     }
 }
 
@@ -453,56 +449,5 @@ private struct ScopeSwitch: NSViewRepresentable {
         button.state = value ? .on : .off
         button.apply = { [binding = $value] changed in binding.wrappedValue = changed }
         button.needsDisplay = true
-    }
-}
-
-private struct ThemePreview: View {
-    let theme: InterfaceTheme
-    let selected: Bool
-
-    var body: some View {
-        VStack(spacing: 9) {
-            ZStack {
-                preview(dark: theme == .dark)
-                if theme == .system {
-                    preview(dark: true)
-                        .mask { GeometryReader { proxy in
-                            Path { path in
-                                path.move(to: CGPoint(x: proxy.size.width * 0.68, y: 0))
-                                path.addLine(to: CGPoint(x: proxy.size.width, y: 0))
-                                path.addLine(to: CGPoint(x: proxy.size.width, y: proxy.size.height))
-                                path.addLine(to: CGPoint(x: proxy.size.width * 0.38, y: proxy.size.height))
-                                path.closeSubpath()
-                            }
-                        } }
-                }
-            }.frame(height: 63).clipShape(RoundedRectangle(cornerRadius: 7))
-                .padding(3)
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Ink.blue : Ink.edge, lineWidth: selected ? 2 : 1))
-            HStack(spacing: 5) {
-                if selected { Image(systemName: "checkmark.circle.fill") }
-                Text(theme.rawValue)
-            }.font(.system(size: 12, weight: .medium)).foregroundStyle(selected ? Ink.blue : Ink.muted)
-        }.contentShape(Rectangle())
-    }
-
-    private func preview(dark: Bool) -> some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 2) {
-                    ForEach(0..<3, id: \.self) { _ in Circle().fill(.gray.opacity(0.5)).frame(width: 3, height: 3) }
-                }
-                Capsule().fill(Ink.focus).frame(height: 3)
-                Capsule().fill(.gray.opacity(0.27)).frame(height: 3)
-                Spacer()
-            }.padding(7).frame(width: 34).background(Color(nsColor: .scope(dark ? 0x252932 : 0xffffff)))
-            VStack(alignment: .leading, spacing: 6) {
-                Capsule().fill(dark ? .white.opacity(0.86) : Color.black).frame(width: 36, height: 5)
-                Capsule().fill(dark ? Ink.mint.opacity(0.6) : Ink.focus).frame(height: 3)
-                Capsule().fill(.gray.opacity(0.27)).frame(height: 3)
-                Capsule().fill(.gray.opacity(0.27)).frame(width: 33, height: 3)
-            }.padding(11).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(Color(nsColor: .scope(dark ? 0x222c30 : 0xeff3f3)))
-        }
     }
 }

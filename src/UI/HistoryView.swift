@@ -107,7 +107,7 @@ struct ReadingSizeControl: View {
             resize("缩小字号", direction: -1, points: 12)
             Rectangle().fill(Ink.edge).frame(width: 1, height: 15)
             resize("放大字号", direction: 1, points: 17)
-        }.padding(.horizontal, 3).frame(height: 34).background(Ink.inset, in: Capsule())
+        }.padding(.horizontal, 2).frame(height: 32).background(Ink.inset, in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func resize(_ label: String, direction: Int, points: CGFloat) -> some View {
@@ -129,18 +129,24 @@ struct HistoryView: View {
 
     var body: some View {
         GeometryReader { size in
-            VStack(spacing: 9) {
+            let side = size.size.width >= 962
+            let panelWidth = min(420, max(354, size.size.width * 0.345))
+            let listWidth = side && reader.selected != nil ? size.size.width - panelWidth - 1 : size.size.width
+            let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
                 VStack(spacing: 0) {
                     toolbar
                     Hairline()
-                    graph(columns: HistoryColumns(width: size.size.width, lanes: reader.rows.first?.batchWidth ?? 1,
+                    graph(columns: HistoryColumns(width: listWidth, lanes: reader.rows.first?.batchWidth ?? 1,
                                                   size: preferences.readingSize))
-                }.island()
+                }
                 if let commit = reader.selected {
+                    Hairline(vertical: side)
                     CommitInspector(commit: commit, reader: reader, size: preferences.readingSize)
                         .id(commit.id)
-                        .frame(height: min(365, max(174, size.size.height * 0.43)))
-                        .island()
+                        .frame(width: side ? panelWidth : nil,
+                               height: side ? nil : min(365, max(174, size.size.height * 0.43)))
+                        .background(Ink.sidebar)
                         .task(id: commit.hash) { await reader.inspect(snapshot.tree, git: git, commit: commit) }
                 }
             }
@@ -151,7 +157,6 @@ struct HistoryView: View {
 
     private var toolbar: some View {
         HStack(spacing: 13) {
-            Text("提交图").font(.system(size: 18, weight: .semibold)).fixedSize()
             Menu {
                 Button("当前 HEAD") { reader.refresh(allLocal: false) }
                 Button("全部本地分支") { reader.refresh(allLocal: true) }
@@ -160,7 +165,7 @@ struct HistoryView: View {
                     Text(reader.allLocal ? "全部本地分支" : "当前 HEAD")
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                 }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.blue)
-                    .padding(.horizontal, 11).frame(height: 32).background(Ink.selected, in: Capsule())
+                    .frame(height: 32)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("选择图中包含的提交范围 · 刷新后更新分支")
             if reader.query.isEmpty {
@@ -351,45 +356,47 @@ private struct CommitInspector: View {
     @Bindable var reader: HistoryReader
     let size: ReadingSize
 
+    @ViewBuilder private var authorAndDate: some View {
+        Text(commit.author.singleLine).lineLimit(1).textSelection(.enabled).help(commit.author)
+        Text(commit.date, format: .dateTime.year().month().day().hour().minute().second())
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.blue).font(.title3)
-                Text("提交详情").font(.system(size: size.title, weight: .semibold))
+                Text("提交详情").font(.system(size: 15, weight: .semibold))
                 HashButton(commit: commit, pointSize: size.meta)
                 Spacer(minLength: 0)
-                if let details = reader.details {
-                    Text("\(details.files.count) 个文件").font(.system(size: size.meta, weight: .medium))
-                    if !details.truncated, !details.files.isEmpty,
-                       details.files.contains(where: { $0.additions != nil }) {
-                        ChangeTotals(files: details.files, meta: size.meta)
-                    }
-                }
-                IconButton("关闭提交详情", "xmark.circle.fill") { reader.select(nil) }.foregroundStyle(Ink.muted)
-            }.padding(.horizontal, 17).frame(height: 48)
+                IconButton("关闭提交详情", "xmark") { reader.select(nil) }.foregroundStyle(Ink.muted)
+            }.padding(.horizontal, 17).frame(height: 57)
             Hairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(commit.subject.isEmpty ? "（无提交标题）" : commit.subject)
                         .font(.system(size: size.title, weight: .semibold)).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Text(commit.author.singleLine).lineLimit(1).textSelection(.enabled)
-                        Text(commit.date, format: .dateTime.year().month().day().hour().minute().second())
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { authorAndDate }.fixedSize()
+                        VStack(alignment: .leading, spacing: 4) { authorAndDate }
                     }.foregroundStyle(Ink.muted)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 9) {
-                            ForEach(commit.refs, id: \.self) { ref in
-                                ReferenceLabel(ref: ref, meta: size.meta).fixedSize()
+                    if !commit.refs.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 7) {
+                                ForEach(commit.refs, id: \.self) { ref in
+                                    ReferenceLabel(ref: ref, meta: size.meta).fixedSize()
+                                }
                             }
-                            if !commit.parents.isEmpty {
-                                Text(commit.parents.count > 1 ? "父提交 · 与首项对比" : "父提交")
-                                    .foregroundStyle(Ink.muted).fixedSize()
+                        }
+                    }
+                    if !commit.parents.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 10) {
+                                Text("父提交").foregroundStyle(Ink.muted)
                                 ForEach(commit.parents.indices, id: \.self) { index in
                                     let parent = commit.parents[index]
                                     Button { SystemAction.copy(parent) } label: {
-                                        Label(String(parent.prefix(8)), systemImage: "doc.on.doc")
-                                            .font(.system(size: size.meta, design: .monospaced))
+                                        Text(String(parent.prefix(8)))
+                                            .font(.system(size: size.meta, weight: .medium, design: .monospaced))
                                     }.buttonStyle(.plain).foregroundStyle(Ink.blue).help("复制父提交哈希 · " + parent)
                                 }
                             }
@@ -403,6 +410,18 @@ private struct CommitInspector: View {
                             Label("只显示了部分正文或文件，统计仅覆盖已显示的内容。", systemImage: "exclamationmark.circle")
                                 .foregroundStyle(Ink.gold)
                         } else if details.files.isEmpty { Text("此提交没有文件变更").foregroundStyle(Ink.muted) }
+                        if !details.files.isEmpty {
+                            HStack(spacing: 8) {
+                                Text("\(details.files.count) 个文件").fontWeight(.semibold)
+                                if commit.parents.count > 1 {
+                                    Text("对比首个父提交").font(Ink.caption).foregroundStyle(Ink.muted)
+                                }
+                                Spacer(minLength: 0)
+                                if !details.truncated, details.files.contains(where: { $0.additions != nil }) {
+                                    ChangeTotals(files: details.files, meta: size.meta)
+                                }
+                            }.padding(.top, 9)
+                        }
                         LazyVStack(spacing: 0) {
                             ForEach(details.files.indices, id: \.self) { index in
                                 let file = details.files[index]
@@ -469,11 +488,9 @@ struct RelatedTreesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("工作树").font(.system(size: 18, weight: .semibold))
-                Text("\(rows.count) 个").foregroundStyle(Ink.muted)
+                Text("\(rows.count) 个工作树").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
-                Text("查看工作树会保留会话的跟随选择").font(.system(size: 13)).foregroundStyle(Ink.muted)
             }.padding(.horizontal, 19).frame(height: 57)
             Hairline()
             ScrollView {
@@ -485,7 +502,7 @@ struct RelatedTreesView: View {
                     }
                 }
             }
-        }.island()
+        }
         .task(id: snapshot.readAt) {
             do {
                 let items = try await model.git.worktrees(snapshot.tree)
@@ -519,7 +536,7 @@ struct RelatedTreesView: View {
         return HStack(spacing: 14) {
             Image(systemName: row.prunable ? "exclamationmark.triangle" : row.locked ? "lock" : "arrow.triangle.branch")
                 .font(.system(size: 19, weight: .semibold)).foregroundStyle(tone)
-                .frame(width: 43, height: 43).background(tone.opacity(0.11), in: Circle())
+                .frame(width: 28, height: 32)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 9) {
                     Text(row.bare ? "裸仓库" : row.branch ?? "分离 HEAD")

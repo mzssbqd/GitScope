@@ -19,7 +19,9 @@ extension NSColor {
 
 enum Ink {
     static let paper = Color(nsColor: .scope(0xffffff, 0x20232c))
-    static let canvas = Color(nsColor: .scope(0xebedf3, 0x11141c))
+    static let canvas = Color(nsColor: .scope(0xf4f6f9, 0x16191f))
+    static let sidebar = Color(nsColor: .scope(0xfafbfd, 0x1c1f27))
+    static let segment = Color(nsColor: .scope(0xe7eaf0, 0x10131a))
     static let inset = Color(nsColor: .scope(0xf0f2f7, 0x2e333e))
     static let edge = Color(nsColor: .scope(0xe0e3eb, 0x383e4c))
     static let main = Color(nsColor: .scope(0x15171e, 0xf6f7fa))
@@ -81,28 +83,13 @@ struct ScopeMark: View {
 
 struct RepositoryIcon: View {
     let tree: Worktree
-    var side: CGFloat = 44
-    private static let colors: [(UInt32, UInt32)] = [
-        (0x69c8ff, 0x1686e1), (0xcb94fe, 0x844cda), (0x4bd9ca, 0x009b96),
-        (0xfead68, 0xec614b), (0x89acf9, 0x5159db), (0x71dca9, 0x0e9a62),
-        (0x83c4fa, 0x2872da), (0xff9cae, 0xd94979)
-    ]
+    var side: CGFloat = 22
+
     var body: some View {
-        let seed = tree.root.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff }
-        let pair = Self.colors[seed % Self.colors.count]
-        Text(String(tree.name.prefix(1)).uppercased())
-            .font(.system(size: side * 0.5, weight: .semibold, design: .rounded)).foregroundStyle(.white)
-            .frame(width: side, height: side)
-            .background(LinearGradient(colors: [Color(nsColor: .scope(pair.0)), Color(nsColor: .scope(pair.1))],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-            .overlay(alignment: .bottomTrailing) {
-                if tree.isLinked || tree.isBare {
-                    Image(systemName: tree.isLinked ? "arrow.triangle.branch" : "archivebox.fill")
-                        .font(.system(size: side * 0.235, weight: .bold)).foregroundStyle(Ink.blue)
-                        .frame(width: side * 0.43, height: side * 0.43).background(Ink.paper, in: Circle())
-                }
-            }
-            .accessibilityHidden(true)
+        let symbol = tree.isBare ? "archivebox" : tree.isLinked ? "arrow.triangle.branch" : "book.closed"
+        Image(systemName: symbol).font(.system(size: side * 0.76, weight: .medium))
+            .foregroundStyle(tree.isLinked ? Ink.violet : Ink.blue)
+            .frame(width: side, height: side).accessibilityHidden(true)
     }
 }
 
@@ -121,8 +108,8 @@ struct ScopeSearch: View {
                     .buttonStyle(.plain).help("清空搜索")
             }
         }.font(.system(size: 13.5)).padding(.horizontal, 12).frame(height: 34)
-            .background(Ink.inset, in: Capsule())
-            .overlay(Capsule().strokeBorder(focused ? Ink.blue : .clear, lineWidth: 1.3))
+            .background(Ink.inset, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? Ink.blue : .clear, lineWidth: 1.3))
     }
 }
 
@@ -144,9 +131,9 @@ struct ScopeButtonStyle: ButtonStyle {
             label.font(.system(size: style.compact ? 12.5 : 14, weight: .semibold))
                 .foregroundStyle(filled ? Color.white : Ink.blue)
                 .padding(.horizontal, style.compact ? 13 : 17).frame(height: style.compact ? 30 : 38)
-                .background(filled ? Ink.focus : Ink.selected, in: Capsule())
+                .background(filled ? Ink.focus : Ink.selected, in: RoundedRectangle(cornerRadius: 9))
                 .brightness(pressed ? -0.08 : hovered ? -0.035 : 0)
-                .opacity(enabled ? 1 : 0.45).contentShape(Capsule()).onHover { hovered = $0 }
+                .opacity(enabled ? 1 : 0.45).contentShape(Rectangle()).onHover { hovered = $0 }
         }
     }
 }
@@ -181,7 +168,7 @@ struct ScopeChoice: View {
             .font(.system(size: 13, weight: selected ? .semibold : .medium))
             .frame(maxWidth: expand ? .infinity : nil).frame(height: 28).padding(.horizontal, expand ? 0 : 10)
             .foregroundStyle(selected ? Ink.blue : Ink.muted)
-            .background(selected ? Ink.paper : hovered ? Ink.edge : .clear, in: Capsule())
+            .background(selected ? Ink.paper : hovered ? Ink.edge : .clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             .onHover { hovered = $0 }
@@ -205,7 +192,7 @@ extension Focus {
         case .unavailable: "待确认"
         case .inactive: "未连接项目"
         case .identifying: "识别中"
-        case .ready: mode.rawValue
+        case .ready: targets.count > 1 ? "\(mode.rawValue) · \(targets.count) 个仓库" : mode.rawValue
         }
     }
 }

@@ -99,8 +99,11 @@ extension ScopeModel {
                 }
                 library.setProject(ProjectGroup(directory: directory, trees: result.trees, nested: nested))
                 validated.formUnion(result.trees)
-                if browsing == nil { browse(result.trees.first) }
-                refreshOverview(force: true)
+                if browsing == nil, result.trees.count == 1, focus.phase == .inactive {
+                    browse(result.trees[0])
+                }
+                if showingSidebar { refreshOverview(force: true) }
+                else { showingSidebar = true }
             } catch is CancellationError { return }
             catch {
                 guard let self, !Task.isCancelled else { return }

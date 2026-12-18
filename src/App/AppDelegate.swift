@@ -48,7 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private lazy var actions = WindowActions(
-        overview: { [weak self] tree, page in self?.openOverview(tree, page: page) },
+        overview: { [weak self] tree, page in
+            if tree == nil { self?.showAll() }
+            else { self?.openOverview(tree, page: page) }
+        },
         settings: { [weak self] in self?.openSettings() },
         selectFolder: { [weak self] in self?.selectProject() },
         addCandidate: { [weak self] in self?.chooseDirectory(forSession: true) },
@@ -151,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开 GitScope", action: #selector(showAll), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "打开 GitScope", action: #selector(showWorkspace), keyEquivalent: "").target = self
         menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: "").target = self
         menu.addItem(.separator())
         let toggle = menu.addItem(withTitle: "在菜单栏显示", action: #selector(toggleMenuBar), keyEquivalent: "")
@@ -363,7 +366,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if !verification { popover.contentViewController?.view.window?.makeKey() }
     }
 
-    @objc private func showAll() { openOverview(nil, page: .changes) }
+    @objc func showAll() {
+        model.showingSidebar = true
+        openOverview(nil, page: browser.page)
+    }
+
+    @objc private func showWorkspace() { openOverview(nil, page: browser.page) }
 
     @objc private func selectProject() { chooseDirectory(forSession: false) }
 
@@ -380,7 +388,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 if fromMenu && item.isVisible && !popover.isShown, let button = item.button {
                     displayPopover(at: button)
                 }
-            } else { model.addProject(path) }
+            } else {
+                browser.search = ""
+                browser.filter = .all
+                model.addProject(path)
+            }
         }
     }
 
@@ -389,13 +401,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.performClose(nil)
         browser.page = page
         if let target {
+            if let width = overviewWindow?.contentView?.bounds.width, width < BrowserState.sidebarSplitWidth {
+                model.showingSidebar = false
+            }
             browser.search = ""
             browser.filter = .all
             if model.focus.targets == [target] { browser.follow(target, model: model) }
             else { browser.select(target, model: model, page: page) }
         } else { browser.selectInitial(model) }
         if overviewWindow == nil {
-            overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1160, height: 735),
+            overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1080, height: 694),
                                     minimum: NSSize(width: 760, height: 545),
                                     content: OverviewView(model: model, browser: browser, actions: actions))
         }
@@ -427,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
-        window.backgroundColor = .scope(0xebedf3, 0x11141c)
+        window.backgroundColor = .scope(0xf4f6f9, 0x16191f)
         window.tabbingMode = .disallowed
         window.delegate = self
         window.contentMinSize = minimum

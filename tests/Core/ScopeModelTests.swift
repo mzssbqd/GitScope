@@ -235,11 +235,35 @@ final class ScopeModelTests: XCTestCase {
         XCTAssertTrue(model.snapshots.isEmpty)
     }
 
+    func testAddingMultiRepositoryFolderRevealsChoicesWithoutPickingFirst() async throws {
+        let (model, _, _, _, a, b) = try fixture()
+        defer { model.stop() }
+        model.focus = Focus(phase: .inactive, mode: .idle)
+        model.setOverviewVisible(true)
+        let parent = URL(fileURLWithPath: a.root).deletingLastPathComponent().path
+        model.addProject(parent)
+        try await ready { !model.scanning }
+        XCTAssertNil(model.notice)
+        XCTAssertTrue(model.showingSidebar)
+        XCTAssertEqual(Set(model.knownTrees), [a, b])
+        XCTAssertNil(model.browsing)
+        XCTAssertTrue(model.focus.targets.isEmpty)
+        model.showingSidebar = false
+        model.addProject(b.root)
+        try await ready { !model.scanning }
+        XCTAssertEqual(model.browsing, b)
+        XCTAssertTrue(model.showingSidebar)
+        XCTAssertTrue(model.focus.targets.isEmpty)
+    }
+
     func testBrowserDoesNotGuessAmbiguousSessionOrOverrideUserInspection() throws {
         let (model, _, _, _, a, b) = try fixture()
         defer { model.stop() }
         let browser = BrowserState()
         model.library.setProject(ProjectGroup(directory: b.root, trees: [b], nested: false))
+        model.focus = Focus(phase: .inactive, mode: .idle)
+        browser.selectInitial(model)
+        XCTAssertNil(model.browsing, "A saved project is not evidence for the current session")
         model.focus = Focus(phase: .choice, mode: .recent, candidates: [a, b])
         browser.selectInitial(model)
         XCTAssertNil(model.browsing)
@@ -260,6 +284,13 @@ final class ScopeModelTests: XCTestCase {
         browser.selectInitial(model)
         XCTAssertEqual(model.browsing, b)
         XCTAssertEqual(browser.page, .history)
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [a, b])
+        browser.selectInitial(model)
+        XCTAssertEqual(model.browsing, b)
+        XCTAssertFalse(browser.inspectingManually(model))
+        model.focus = Focus(phase: .inactive, mode: .idle)
+        browser.selectInitial(model)
+        XCTAssertNil(model.browsing)
     }
 
     func testOverviewKeepsBranchAndConflictCountsWhenFileListsAreEvicted() async throws {

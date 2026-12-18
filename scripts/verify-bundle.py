@@ -540,7 +540,12 @@ def exercise(executable, fixture, options):
             time.sleep(.30)
             capture(client, options.capture, command)
             if command == "overview":
-                client.wait(lambda r: r.get("rows") == 3 and r.get("patch"))
+                initial = client.wait(lambda r: r.get("rows") == 3 and r.get("patch"))
+                assert not initial["sidebar"], initial
+                assert client.query("library")["sidebar"]
+                client.wait(lambda r: r.get("rows") == 3 and r.get("patch") and r["sidebar"])
+                capture(client, options.capture, "sidebar")
+                assert not client.query("hide-library")["sidebar"]
                 next_row = client.query("next")
                 assert next_row["selected"] and next_row["row"] == 1, next_row
                 time.sleep(.15)
@@ -615,6 +620,12 @@ def exercise(executable, fixture, options):
         client.query("small")
         time.sleep(.15)
         capture(client, options.capture, "small")
+        assert client.query("library")["sidebar"]
+        client.wait(lambda r: r["sidebar"] and not r.get("rows"))
+        capture(client, options.capture, "narrow-list")
+        assert not client.query("overview")["sidebar"]
+        client.wait(lambda r: r.get("rows") == 3 and r.get("patch"))
+        result["sidebarControls"] = True
         client.query("wide")
         # Switching the session may move an automatic inspector. A deliberate
         # sidebar selection remains independent until explicitly resumed.

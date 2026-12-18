@@ -72,6 +72,8 @@ final class BundleCheck {
                         model.bind(model.focus.candidates, key: key)
                     }
                 case "overview": app.openOverview(model.focus.targets.first, page: .changes)
+                case "library": app.showAll()
+                case "hide-library": model.showingSidebar = false
                 case "manual-inspection":
                     if let tree = model.browsing { app.browser.select(tree, model: model, page: app.browser.page) }
                 case "history": app.openOverview(model.focus.targets.first, page: .history)
@@ -245,6 +247,7 @@ final class BundleCheck {
                 output["pinned"] = model.library.pinned != nil
                 output["browsing"] = model.browsing?.name ?? ""
                 output["manual"] = app.browser.inspectingManually(model)
+                output["sidebar"] = model.showingSidebar
                 output["targets"] = model.focus.targets.map(\.name)
                 output["session"] = model.focus.session?.key.id ?? ""
                 output["candidates"] = model.focus.candidates.map(\.name)

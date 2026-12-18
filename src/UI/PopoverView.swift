@@ -22,16 +22,17 @@ struct PopoverView: View {
     let actions: WindowActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             header
+            Hairline()
             if model.inPicker || model.focus.phase == .choice {
                 if let session = model.focus.session {
                     CandidateSelector(model: model, session: session, actions: actions).id(session.key)
-                        .padding(14).island(radius: 18)
+                        .padding(14)
                 }
             } else {
                 switch model.focus.phase {
-                case .identifying: progress("正在识别工作树…").island(radius: 18)
+                case .identifying: progress("正在识别工作树…")
                 case .unavailable, .inactive: empty
                 case .ready:
                     if model.focus.targets.count == 1, let tree = model.focus.targets.first {
@@ -43,9 +44,10 @@ struct PopoverView: View {
             if let warning = model.storeWarning ?? model.watcherWarning {
                 ReadIssue(message: warning).font(Ink.caption).lineLimit(3).padding(.horizontal, 8)
             }
+            Hairline()
             footer
         }
-        .padding(9).frame(width: 418).background(Ink.canvas)
+        .frame(width: 410).background(Ink.paper)
         .foregroundStyle(Ink.main).tint(Ink.blue).fixedSize(horizontal: false, vertical: true)
         .onExitCommand {
             if model.inPicker { model.closePicker() }
@@ -55,9 +57,8 @@ struct PopoverView: View {
 
     private var header: some View {
         HStack(spacing: 11) {
-            ScopeMark(side: 24).frame(width: 40, height: 40)
-                .background(LinearGradient(colors: [Color(nsColor: .scope(0x53bafa)), Ink.focus],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+            Image(systemName: model.focus.symbol)
+                .font(.system(size: 17, weight: .medium)).foregroundStyle(Ink.blue)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(model.focus.mode.rawValue).font(.system(size: 14, weight: .semibold)).help(model.focus.evidence)
@@ -84,7 +85,7 @@ struct PopoverView: View {
                     Button("更换仓库") { model.openPicker() }
                 }
             }.buttonStyle(ScopeButtonStyle(compact: true)).fixedSize()
-        }.padding(.leading, 9).padding(.trailing, 12).frame(height: 59).island(radius: 25)
+        }.padding(.horizontal, 16).frame(height: 58).background(Ink.sidebar)
     }
 
     private func progress(_ message: String) -> some View {
@@ -98,7 +99,6 @@ struct PopoverView: View {
         let snapshot = model.focusedSnapshot(tree)
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 11) {
-                RepositoryIcon(tree: tree, side: 46)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tree.displayName).font(.system(size: 18.5, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle).help(tree.root)
@@ -120,11 +120,10 @@ struct PopoverView: View {
                     Text("· 共用工作树").foregroundStyle(Ink.gold)
                 }
             }.font(.system(size: 13)).foregroundStyle(Ink.muted).lineLimit(1)
-            Text(model.focus.reason).font(.system(size: 13)).foregroundStyle(Ink.muted)
-                .lineLimit(2).help(model.focus.reason + "\n" + tree.root)
+            Text(tree.root).lineLimit(1).truncationMode(.middle).font(.system(size: 12.5))
+                .foregroundStyle(Ink.muted).help(model.focus.reason + "\n" + tree.root)
             if let error = model.errors[tree] {
                 ReadIssue(message: error, last: model.snapshots[tree]?.readAt).lineLimit(4).help(error)
-                Text(tree.root).font(Ink.caption).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
             } else if let snapshot {
                 Hairline()
                 HStack {
@@ -146,8 +145,9 @@ struct PopoverView: View {
                     }
                 }
             } else { progress("正在读取 Git 状态…") }
-        }.padding(15).island(radius: 19)
+        }.padding(15)
         if let snapshot, model.errors[tree] == nil {
+            Hairline().padding(.horizontal, 15)
             RecentCommits(snapshot: snapshot, summary: model.summaries[tree]?.text) { actions.overview(tree, .history) }
         }
     }
@@ -169,11 +169,11 @@ struct PopoverView: View {
                                             focused: true).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             IconButton("固定此工作树", "pin") { model.pin(tree) }
-                        }.frame(height: 61).overlay(alignment: .bottom) { Hairline().padding(.leading, 49) }
+                        }.frame(height: 61).overlay(alignment: .bottom) { Hairline().padding(.leading, 34) }
                     }
                 }
             }.frame(height: min(330, CGFloat(count) * 61))
-        }.padding(15).island(radius: 19)
+        }.padding(15)
     }
 
     private var empty: some View {
@@ -191,20 +191,20 @@ struct PopoverView: View {
                     Button("重新识别") { model.poll(refresh: true) }
                 }
             }.buttonStyle(ScopeButtonStyle(compact: true))
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(17).island()
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(17)
     }
 
     private var footer: some View {
         HStack(spacing: 11) {
             Button { actions.overview(nil, .changes) } label: {
-                Label("全部仓库", systemImage: "rectangle.split.3x1")
+                Label("全部仓库", systemImage: "sidebar.left")
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.blue)
             }.buttonStyle(.plain).keyboardShortcut("1").help("全部仓库 ⌘1")
             Spacer()
             IconButton("刷新 ⌘R", "arrow.clockwise") { model.poll(refresh: true) }.keyboardShortcut("r")
             IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
             IconButton("退出 GitScope ⌘Q", "power", action: actions.exit).keyboardShortcut("q")
-        }.padding(.leading, 17).padding(.trailing, 11).frame(height: 46).island(radius: 24)
+        }.padding(.leading, 17).padding(.trailing, 11).frame(height: 46).background(Ink.sidebar)
     }
 }
 
@@ -219,7 +219,7 @@ private struct RecentCommits: View {
                 Text("最近提交").font(.system(size: 15.5, weight: .semibold))
                 Spacer(minLength: 0)
                 if let summary { Text(summary).font(Ink.caption).lineLimit(1).help(summary).foregroundStyle(Ink.muted) }
-                Button("提交图", action: open).buttonStyle(ScopeButtonStyle(compact: true))
+                Button("提交图", action: open).buttonStyle(.plain).foregroundStyle(Ink.blue)
             }.padding(.bottom, 3)
             if snapshot.commits.isEmpty { Text("尚无提交").foregroundStyle(Ink.muted) }
             ForEach(snapshot.commits) { item in
@@ -234,7 +234,7 @@ private struct RecentCommits: View {
                         .help(item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))
                 }.frame(height: 25)
             }
-        }.padding(.horizontal, 15).padding(.vertical, 12).island(radius: 19)
+        }.padding(.horizontal, 15).padding(.vertical, 12)
     }
 }
 
@@ -247,7 +247,7 @@ struct TreeSnippet: View {
     var body: some View {
         let snapshot = focused ? model.focusedSnapshot(tree).map(WorktreeSummary.init) : model.overviewStatus(tree)
         HStack(spacing: 10) {
-            RepositoryIcon(tree: tree, side: 37)
+            RepositoryIcon(tree: tree, side: 23)
             VStack(alignment: .leading, spacing: 3) {
                 Text(tree.relativeName(to: relativeTo)).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                     .truncationMode(.middle)
