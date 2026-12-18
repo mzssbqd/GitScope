@@ -123,14 +123,95 @@ enum GitParser {
             let hash = String(decoding: rawHash, as: UTF8.self)
             guard validHash(hash), let rawParents = try records.next(), let author = try records.next(),
                   let time = try records.next(), let timestamp = Int64(String(decoding: time, as: UTF8.self)),
-                  let subject = try records.next() else { throw malformed }
+                  let subject = try records.next(), let decorations = try records.next() else { throw malformed }
             let parents = rawParents.split(separator: 32).map { String(decoding: $0, as: UTF8.self) }
             guard parents.allSatisfy(validHash) else { throw malformed }
+            let refs = decorations.split(separator: 31).compactMap { raw -> String? in
+                let name = String(decoding: raw, as: UTF8.self)
+                guard name.hasPrefix("refs/heads/") || name.hasPrefix("refs/tags/") ||
+                      name.hasPrefix("refs/remotes/") else { return nil }
+                return name
+            }
             commits.append(Commit(hash: hash, parents: parents, author: String(decoding: author, as: UTF8.self),
                                   date: Date(timeIntervalSince1970: TimeInterval(timestamp)),
-                                  subject: String(decoding: subject, as: UTF8.self)))
+                                  subject: String(decoding: subject, as: UTF8.self), refs: refs))
         }
         return commits
+    }
+
+    static func commitDetails(_ output: GitOutput, expectedHash: String) throws -> CommitDetails {
+        let malformed = GitReadError.malformed("log")
+        var records = NULRecords(output.bytes, command: "log")
+        guard let hash = try records.next(), hash.elementsEqual(expectedHash.utf8) else { throw malformed }
+        let message: Data
+        if let end = records.remaining.firstIndex(of: 0) {
+            message = records.remaining[..<end]
+            records.remaining = records.remaining[(end + 1)...]
+        } else {
+            guard output.truncated else { throw malformed }
+            message = records.remaining
+            records.remaining = Data()
+        }
+        let (body, clipped) = commitBody(message)
+        var truncated = output.truncated || clipped
+        var files: [CommitFile] = []
+
+        // Git inserts one newline between the NUL-terminated message and
+        // the first numstat record. Subsequent newlines may belong to filenames.
+        if !records.remaining.isEmpty {
+            guard records.remaining.first == 10 else { throw malformed }
+            records.remaining = records.remaining.dropFirst()
+        }
+        if output.truncated, records.remaining.last != 0 {
+            if let last = records.remaining.lastIndex(of: 0) {
+                records.remaining = records.remaining[...last]
+            } else { records.remaining = Data() }
+        }
+        while let row = try records.next() {
+            if files.count == 2_000 { truncated = true; break }
+            if files.count.isMultiple(of: 128) { try Task.checkCancellation() }
+            let fields = row.split(separator: 9, maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3 else { throw malformed }
+            let added: Int?, removed: Int?
+            if fields[0].elementsEqual("-".utf8) && fields[1].elementsEqual("-".utf8) {
+                added = nil
+                removed = nil
+            } else {
+                guard let a = Int(String(decoding: fields[0], as: UTF8.self)), a >= 0,
+                      let d = Int(String(decoding: fields[1], as: UTF8.self)), d >= 0 else { throw malformed }
+                added = a
+                removed = d
+            }
+            let path: Data
+            var original: String?
+            if fields[2].isEmpty {
+                // A rename carries two more NUL-terminated paths. Never expose half a rename.
+                guard let from = try records.next(), let to = try records.next() else {
+                    if output.truncated { break }
+                    throw malformed
+                }
+                guard !from.isEmpty, !to.isEmpty else { throw malformed }
+                original = String(decoding: from, as: UTF8.self)
+                path = to
+            } else { path = fields[2] }
+            files.append(CommitFile(path: String(decoding: path, as: UTF8.self),
+                                    additions: added, deletions: removed, originalPath: original))
+        }
+        return CommitDetails(body: body, files: files, truncated: truncated)
+    }
+
+    private static func commitBody(_ message: Data) -> (String, Bool) {
+        guard let firstLine = message.firstIndex(of: 10) else { return ("", false) }
+        var body = message[(firstLine + 1)...].drop { $0 == 10 || $0 == 13 }
+        let limit = 32 * 1024
+        let truncated = body.count > limit
+        if truncated {
+            var end = body.startIndex + limit
+            while end > body.startIndex && body[end] & 0xc0 == 0x80 { end -= 1 }
+            body = body[..<end]
+        }
+        while body.last == 10 || body.last == 13 { body = body.dropLast() }
+        return (String(decoding: body, as: UTF8.self), truncated)
     }
 
     static func worktrees(_ data: Data) throws -> [TreeListing] {

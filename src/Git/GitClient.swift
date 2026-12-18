@@ -115,6 +115,24 @@ struct GitClient: Sendable {
         return commits
     }
 
+    /// Ask Git for one immutable object and compare merges to their first parent.
+    /// --root compares an initial commit to the empty tree in either object format.
+    func commitDetails(_ tree: Worktree, commit: Commit) async throws -> CommitDetails {
+        guard GitParser.validHash(commit.hash) else { throw GitReadError.malformed("log") }
+        try await verify(tree)
+        let submodules = try await validateFilters(tree, inspectChildren: false)
+        let output = try await GitProcess.run(in: tree.root, tree: tree, [
+            "log", "-1", "-z", "--format=%H%x00%B", "--encoding=UTF-8", "--numstat",
+            "--root", "--diff-merges=first-parent", "--find-renames", "--submodule=short",
+            "--ignore-submodules=\(submodules)", "--no-ext-diff", "--no-textconv", "--no-color",
+            "--no-show-signature", "--no-decorate", "--no-notes", commit.hash, "--"
+        ], limit: 512 * 1024, truncate: true)
+        try checkWarnings(output)
+        let details = try GitParser.commitDetails(output, expectedHash: commit.hash)
+        try checkIdentity(tree)
+        return details
+    }
+
     func countSince(_ tree: Worktree, old: String, new: String) async throws -> Int? {
         guard GitParser.validHash(old), GitParser.validHash(new) else { throw GitReadError.malformed("rev-list") }
         try await verify(tree)
@@ -172,9 +190,14 @@ struct GitClient: Sendable {
 
     private func uncheckedHistory(_ tree: Worktree, from head: String?, skip: Int, limit: Int) async throws -> [Commit] {
         guard let head, limit > 0 else { return [] }
+        // A ref name can contain a comma. Git forbids ASCII control characters,
+        // so unit separators delimit both decorations and HEAD's symbolic pointer.
+        let refs = "%(decorate:prefix=,suffix=,separator=%x1f,pointer=%x1f,tag=)"
         let result = try await GitProcess.run(in: tree.root, tree: tree, [
-            "log", "-z", "--format=%H%x00%P%x00%an%x00%ct%x00%s", "--topo-order", "--encoding=UTF-8",
-            "--no-patch", "--no-color", "--no-show-signature", "--no-decorate", "--no-notes",
+            "log", "-z", "--format=%H%x00%P%x00%an%x00%ct%x00%s%x00" + refs,
+            "--decorate=full", "--decorate-refs=HEAD", "--decorate-refs=refs/heads/*",
+            "--decorate-refs=refs/tags/*", "--decorate-refs=refs/remotes/*",
+            "--topo-order", "--encoding=UTF-8", "--no-patch", "--no-color", "--no-show-signature", "--no-notes",
             "--no-ext-diff", "--no-textconv", "--skip=\(max(skip, 0))", "-n", String(limit), head, "--"
         ])
         return try GitParser.history(result.bytes)

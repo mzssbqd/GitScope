@@ -224,6 +224,10 @@ final class GitClientTests: XCTestCase {
             _ = try await client.history(worktree, from: snapshot.head, skip: 3, limit: 3)
             XCTFail("A replaced repository must invalidate pagination")
         } catch GitReadError.identityChanged {}
+        do {
+            _ = try await client.commitDetails(worktree, commit: XCTUnwrap(snapshot.commits.first))
+            XCTFail("A replaced repository must invalidate commit details")
+        } catch GitReadError.identityChanged {}
     }
 
     func testLocalBareUpstreamAndDetachedHead() async throws {
@@ -241,6 +245,10 @@ final class GitClientTests: XCTestCase {
         let remote = try await tree(bare)
         let bareState = try await client.snapshot(remote)
         XCTAssertEqual(bareState.commits.first?.hash, serverHash)
+        let remoteCommit = try XCTUnwrap(bareState.commits.first)
+        let remoteInfo = try await client.commitDetails(remote, commit: remoteCommit)
+        XCTAssertFalse(remoteInfo.truncated)
+        XCTAssertTrue(remoteInfo.files.isEmpty)
         var state = try await client.snapshot(worktree)
         XCTAssertEqual(state.upstream, .tracking(name: "origin/main", ahead: 0, behind: 0))
         try git("branch", "--set-upstream-to=origin/server", "main")
@@ -374,6 +382,9 @@ extension GitClientTests {
         XCTAssertTrue(working.contains("+working tree"))
         _ = try await client.history(worktree, skip: 0, limit: 8)
         _ = try await client.worktrees(worktree)
+        let head = try XCTUnwrap(state.commits.first)
+        let details = try await client.commitDetails(worktree, commit: head)
+        XCTAssertEqual(details.files, [CommitFile(path: "file.txt", additions: 3, deletions: 0)])
         XCTAssertEqual(try contents(repo), before)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
 
@@ -389,6 +400,10 @@ extension GitClientTests {
         do {
             _ = try await client.diff(worktree, file: file, staged: false)
             XCTFail("An included filter must prevent diff")
+        } catch GitReadError.externalFilter {}
+        do {
+            _ = try await client.commitDetails(worktree, commit: head)
+            XCTFail("An included filter must prevent commit details")
         } catch GitReadError.externalFilter {}
         XCTAssertEqual(try contents(repo), protected)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
@@ -498,6 +513,8 @@ extension GitClientTests {
         XCTAssertEqual(snapshot.head?.count, 64)
         XCTAssertEqual(snapshot.commits.first?.subject, "")
         XCTAssertEqual(snapshot.commits.first?.hash, snapshot.head)
+        let details = try await client.commitDetails(direct, commit: XCTUnwrap(snapshot.commits.first))
+        XCTAssertEqual(details, CommitDetails(body: "", files: [], truncated: false))
         let listing = try await client.worktrees(direct)
         XCTAssertEqual(listing.first?.head, snapshot.head)
     }
@@ -528,5 +545,153 @@ final class GitParserTests: XCTestCase {
         XCTAssertThrowsError(try GitParser.status(header + Data("1 Z. N... 100644 100644 100644 \(objectID) \(objectID) bad\0".utf8)))
         XCTAssertThrowsError(try GitParser.history(Data("\(objectID)\0\0Alice\0".utf8)))
         XCTAssertThrowsError(try GitParser.worktrees(Data("worktree /placeholder\0HEAD \(objectID)\0".utf8)))
+    }
+}
+
+extension GitClientTests {
+    func testHistoryAndSnapshotDecorationsPreserveNamespacesAndPunctuation() async throws {
+        try firstCommit()
+        try git("branch", "release,a")
+        try git("branch", "feature/变更,1")
+        try git("tag", "-a", "release,a", "-m", "annotated tag")
+        try git("tag", "v1")
+        try git("update-ref", "refs/remotes/origin/foo,bar", "HEAD")
+        try git("update-ref", "refs/remotes/origin/main", "HEAD")
+        try git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        try git("update-ref", "refs/other/invisible", "HEAD")
+        try git("config", "log.decorate", "false")
+        try git("config", "log.excludeDecoration", "refs/heads/release,a")
+        let worktree = try await tree()
+        let state = try await client.snapshot(worktree)
+        let commit = try XCTUnwrap(state.commits.first)
+        let expected: Set<String> = [
+            "refs/heads/main", "refs/heads/release,a", "refs/heads/feature/变更,1",
+            "refs/tags/release,a", "refs/tags/v1", "refs/remotes/origin/foo,bar",
+            "refs/remotes/origin/main", "refs/remotes/origin/HEAD"
+        ]
+        XCTAssertEqual(commit.refs.first, "refs/heads/main")
+        XCTAssertEqual(Set(commit.refs), expected)
+        XCTAssertEqual(commit.refs.count, expected.count)
+        let history = try await client.history(worktree, from: commit.hash, skip: 0, limit: 60)
+        XCTAssertEqual(history.first, commit)
+        try git("switch", "-q", "--detach")
+        let detached = try await client.snapshot(worktree)
+        XCTAssertEqual(Set(try XCTUnwrap(detached.commits.first).refs), expected)
+        try git("commit", "--allow-empty", "-qm", "no branch")
+        let latest = try await client.history(worktree, skip: 0, limit: 2)
+        XCTAssertTrue(try XCTUnwrap(latest.first).refs.isEmpty)
+        XCTAssertEqual(Set(try XCTUnwrap(latest.last).refs), expected)
+    }
+
+    func testCommitDetailsPinTheObjectAndPreserveBodiesRenamesAndBinaryCounts() async throws {
+        let initialName = "  数据\t列表\n原稿.md"
+        let destination = "改名\n含\t制表.md"
+        try write(initialName, "a\nb\nc\n")
+        try Data([0, 7, 1]).write(to: repo.appendingPathComponent("picture.bin"))
+        try git("add", "--all")
+        try git("commit", "-qm", "标题\n\n首段\n  缩进\n\n结尾")
+        try git("mv", "--", initialName, destination)
+        try git("commit", "-qm", "移动文件\n次行\n\n第二段")
+        let worktree = try await tree()
+        let state = try await client.snapshot(worktree)
+        let original = try XCTUnwrap(state.commits.last)
+        let moved = try XCTUnwrap(state.commits.first)
+        try write(destination, "working changes\n")
+        try git("commit", "-qam", "subsequent commit")
+        let details = try await client.commitDetails(worktree, commit: original)
+        XCTAssertEqual(details.body, "首段\n  缩进\n\n结尾")
+        XCTAssertFalse(details.truncated)
+        XCTAssertEqual(details.files.count, 2)
+        XCTAssertTrue(details.files.contains(CommitFile(path: initialName, additions: 3, deletions: 0)))
+        XCTAssertTrue(details.files.contains(CommitFile(path: "picture.bin", additions: nil, deletions: nil)))
+        let renamed = try await client.commitDetails(worktree, commit: moved)
+        XCTAssertEqual(renamed.body, "次行\n\n第二段")
+        XCTAssertEqual(renamed.files, [
+            CommitFile(path: destination, additions: 0, deletions: 0, originalPath: initialName)
+        ])
+        let fresh = try await client.history(worktree, skip: 0, limit: 1)
+        let edited = try await client.commitDetails(worktree, commit: XCTUnwrap(fresh.first))
+        XCTAssertEqual(edited.body, "")
+        XCTAssertEqual(edited.files, [CommitFile(path: destination, additions: 1, deletions: 3)])
+    }
+
+    func testMergeDetailsUseTheFirstParent() async throws {
+        try firstCommit()
+        try git("switch", "-qc", "side")
+        try git("rm", "-q", "file.txt")
+        try write("side", "from the side\n")
+        try git("add", "side")
+        try git("commit", "-qm", "side only")
+        try git("switch", "-q", "main")
+        try write("main-only", "from main\n")
+        try git("add", "main-only")
+        try git("commit", "-qm", "main only")
+        try git("merge", "-q", "--no-ff", "side", "-m", "Merge\n\nfirst parent comparison")
+        let worktree = try await tree()
+        let state = try await client.snapshot(worktree)
+        let merge = try XCTUnwrap(state.commits.first)
+        XCTAssertEqual(merge.parents.count, 2)
+        let details = try await client.commitDetails(worktree, commit: merge)
+        XCTAssertEqual(details.body, "first parent comparison")
+        XCTAssertEqual(details.files, [
+            CommitFile(path: "file.txt", additions: 0, deletions: 3),
+            CommitFile(path: "side", additions: 1, deletions: 0)
+        ])
+        XCTAssertFalse(details.truncated)
+    }
+
+    func testLargeCommitDetailsAreBoundedAndSafelyTruncated() async throws {
+        let message = root.appendingPathComponent("message")
+        let longBody = String(repeating: "汉", count: 12_000)
+        try Data(("large\n\n" + longBody).utf8).write(to: message)
+        for index in 0..<2001 { try write("item-\(index)", "row\n") }
+        try git("add", "--all")
+        try git("commit", "-q", "-F", message.path)
+        let worktree = try await tree()
+        let first = try await client.snapshot(worktree)
+        let details = try await client.commitDetails(worktree, commit: XCTUnwrap(first.commits.first))
+        XCTAssertTrue(details.truncated)
+        XCTAssertEqual(details.files.count, 2_000)
+        XCTAssertEqual(details.body, String(longBody.prefix((32 * 1024) / 3)))
+        try Data(("very large\n\n" + String(repeating: "x", count: 600_000)).utf8).write(to: message)
+        try git("commit", "--allow-empty", "-q", "-F", message.path)
+        let second = try await client.snapshot(worktree)
+        let huge = try await client.commitDetails(worktree, commit: XCTUnwrap(second.commits.first))
+        XCTAssertTrue(huge.truncated)
+        XCTAssertEqual(huge.body.utf8.count, 32 * 1024)
+        XCTAssertTrue(huge.files.isEmpty)
+    }
+
+    func testCommitDetailsRejectInvalidObjectNamesAndRespectCancellation() async throws {
+        try firstCommit()
+        let worktree = try await tree()
+        for invalid in ["--all", "HEAD", "abcd", "main..other", "HEAD^{tree}"] {
+            let commit = Commit(hash: invalid, parents: [], author: "name", date: Date(), subject: "")
+            do {
+                _ = try await client.commitDetails(worktree, commit: commit)
+                XCTFail("A revision expression cannot identify a selected commit")
+            } catch GitReadError.malformed("log") {}
+        }
+        let state = try await client.snapshot(worktree)
+        let commit = try XCTUnwrap(state.commits.first)
+        let job = Task { [client] in try await client.commitDetails(worktree, commit: commit) }
+        job.cancel()
+        do {
+            _ = try await job.value
+            XCTFail("Cancelled detail requests must not publish a result")
+        } catch is CancellationError {}
+    }
+}
+
+extension GitParserTests {
+    func testPartialRenameIsNeverDisplayedAndObjectIDMustMatch() throws {
+        let bytes = Data("\(objectID)\0heading\n\nbody\n\0\n2\t1\tone\0\u{30}\t0\t\0old\0partial".utf8)
+        let partial = GitOutput(bytes: bytes, status: 0, truncated: true, diagnostics: Data())
+        let details = try GitParser.commitDetails(partial, expectedHash: objectID)
+        XCTAssertEqual(details.files, [CommitFile(path: "one", additions: 2, deletions: 1)])
+        XCTAssertTrue(details.truncated)
+        XCTAssertThrowsError(try GitParser.commitDetails(partial, expectedHash: String(repeating: "2", count: 40)))
+        let corrupt = GitOutput(bytes: bytes, status: 0, truncated: false, diagnostics: Data())
+        XCTAssertThrowsError(try GitParser.commitDetails(corrupt, expectedHash: objectID))
     }
 }

@@ -28,8 +28,24 @@ struct Commit: Equatable, Sendable, Identifiable {
     let author: String
     let date: Date
     let subject: String
+    /// Full names distinguish a local branch, remote-tracking ref and tag with the same short name.
+    var refs: [String] = []
     var id: String { hash }
     var shortHash: String { String(hash.prefix(8)) }
+}
+
+/// Loaded for the selected commit only. The history and status caches retain lightweight Commit values.
+struct CommitDetails: Equatable, Sendable {
+    let body: String
+    let files: [CommitFile]
+    let truncated: Bool
+}
+
+struct CommitFile: Equatable, Sendable {
+    let path: String
+    let additions: Int?
+    let deletions: Int?
+    var originalPath: String? = nil
 }
 
 struct FileChange: Equatable, Sendable, Identifiable {
