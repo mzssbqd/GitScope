@@ -203,6 +203,9 @@ enum GitParser {
     private static func commitBody(_ message: Data) -> (String, Bool) {
         guard let firstLine = message.firstIndex(of: 10) else { return ("", false) }
         var body = message[(firstLine + 1)...].drop { $0 == 10 || $0 == 13 }
+        // %B normally ends with a newline. A body that fits exactly is complete.
+        guard let last = body.lastIndex(where: { $0 != 10 && $0 != 13 }) else { return ("", false) }
+        body = body[...last]
         let limit = 32 * 1024
         let truncated = body.count > limit
         if truncated {
@@ -210,7 +213,6 @@ enum GitParser {
             while end > body.startIndex && body[end] & 0xc0 == 0x80 { end -= 1 }
             body = body[..<end]
         }
-        while body.last == 10 || body.last == 13 { body = body.dropLast() }
         return (String(decoding: body, as: UTF8.self), truncated)
     }
 

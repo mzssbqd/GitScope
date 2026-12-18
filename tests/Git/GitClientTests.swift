@@ -684,8 +684,18 @@ extension GitClientTests {
 }
 
 extension GitParserTests {
+    func testCommitBodyAtDisplayLimitExcludesOnlyTheDelimitingNewlines() throws {
+        let body = String(repeating: "x", count: 32 * 1024)
+        let bytes = Data("\(objectID)\0subject\r\n\r\n\(body)\r\n\0".utf8)
+        let output = GitOutput(bytes: bytes, status: 0, truncated: false, diagnostics: Data())
+        let details = try GitParser.commitDetails(output, expectedHash: objectID)
+        XCTAssertEqual(details.body, body)
+        XCTAssertFalse(details.truncated)
+    }
+
     func testPartialRenameIsNeverDisplayedAndObjectIDMustMatch() throws {
-        let bytes = Data("\(objectID)\0heading\n\nbody\n\0\n2\t1\tone\0\u{30}\t0\t\0old\0partial".utf8)
+        let prefix = "\(objectID)\0heading\n\nbody\n\0\n2\t1\tone\0"
+        let bytes = Data((prefix + "0\t0\t\0old\0partial").utf8)
         let partial = GitOutput(bytes: bytes, status: 0, truncated: true, diagnostics: Data())
         let details = try GitParser.commitDetails(partial, expectedHash: objectID)
         XCTAssertEqual(details.files, [CommitFile(path: "one", additions: 2, deletions: 1)])
