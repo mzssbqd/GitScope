@@ -225,6 +225,14 @@ final class GitClientTests: XCTestCase {
             XCTFail("A replaced repository must invalidate pagination")
         } catch GitReadError.identityChanged {}
         do {
+            _ = try await client.localHistoryTips(worktree, including: snapshot.head)
+            XCTFail("A replaced repository cannot supply branch tips")
+        } catch GitReadError.identityChanged {}
+        do {
+            _ = try await client.history(worktree, tips: [XCTUnwrap(snapshot.head)], skip: 0, limit: 2)
+            XCTFail("A replaced repository must invalidate multi-branch pagination")
+        } catch GitReadError.identityChanged {}
+        do {
             _ = try await client.commitDetails(worktree, commit: XCTUnwrap(snapshot.commits.first))
             XCTFail("A replaced repository must invalidate commit details")
         } catch GitReadError.identityChanged {}
@@ -245,6 +253,9 @@ final class GitClientTests: XCTestCase {
         let remote = try await tree(bare)
         let bareState = try await client.snapshot(remote)
         XCTAssertEqual(bareState.commits.first?.hash, serverHash)
+        let bareTips = try await client.localHistoryTips(remote, including: bareState.head)
+        XCTAssertEqual(bareTips.first, serverHash)
+        XCTAssertEqual(bareTips.count, 2)
         let remoteCommit = try XCTUnwrap(bareState.commits.first)
         let remoteInfo = try await client.commitDetails(remote, commit: remoteCommit)
         XCTAssertFalse(remoteInfo.truncated)
@@ -294,6 +305,8 @@ final class GitClientTests: XCTestCase {
         XCTAssertEqual(main.branch, "main")
         XCTAssertEqual(other.branch, "focus")
         XCTAssertNotEqual(main.head, other.head)
+        let linkedTips = try await client.localHistoryTips(linkedTree, including: other.head)
+        XCTAssertEqual(linkedTips, [try XCTUnwrap(other.head), try XCTUnwrap(main.head)])
         XCTAssertTrue(main.files.isEmpty)
         XCTAssertEqual(other.untracked, 1)
         let subdir = linked.appendingPathComponent("sub")
@@ -381,6 +394,8 @@ extension GitClientTests {
         let working = try text(await client.diff(worktree, file: file, staged: false))
         XCTAssertTrue(working.contains("+working tree"))
         _ = try await client.history(worktree, skip: 0, limit: 8)
+        let tips = try await client.localHistoryTips(worktree, including: state.head)
+        _ = try await client.history(worktree, tips: tips, skip: 0, limit: 8)
         _ = try await client.worktrees(worktree)
         let head = try XCTUnwrap(state.commits.first)
         let details = try await client.commitDetails(worktree, commit: head)
@@ -513,6 +528,19 @@ extension GitClientTests {
         XCTAssertEqual(snapshot.head?.count, 64)
         XCTAssertEqual(snapshot.commits.first?.subject, "")
         XCTAssertEqual(snapshot.commits.first?.hash, snapshot.head)
+        let tips = try await client.localHistoryTips(direct, including: snapshot.head)
+        XCTAssertEqual(tips, [try XCTUnwrap(snapshot.head)])
+        let page = try await client.history(direct, tips: tips, skip: 0, limit: 1)
+        XCTAssertEqual(page, snapshot.commits)
+        let abbreviation = String(try XCTUnwrap(snapshot.head).prefix(40))
+        do {
+            _ = try await client.localHistoryTips(direct, including: abbreviation)
+            XCTFail("A SHA-256 prefix cannot seed a graph")
+        } catch GitReadError.malformed("log") {}
+        do {
+            _ = try await client.history(direct, tips: [abbreviation], skip: 0, limit: 1)
+            XCTFail("A 40-digit hash is not complete for this repository")
+        } catch GitReadError.malformed("log") {}
         let details = try await client.commitDetails(direct, commit: XCTUnwrap(snapshot.commits.first))
         XCTAssertEqual(details, CommitDetails(body: "", files: [], truncated: false))
         let listing = try await client.worktrees(direct)
@@ -549,6 +577,109 @@ final class GitParserTests: XCTestCase {
 }
 
 extension GitClientTests {
+    func testAllLocalBranchesIncludeUnmergedWorkAndKeepStablePagesAfterBranchesMove() async throws {
+        try firstCommit()
+        let base = try git("rev-parse", "HEAD")
+        try git("switch", "-qc", "feature/待合并,1")
+        try git("commit", "--allow-empty", "-qm", "side")
+        let side = try git("rev-parse", "HEAD")
+        try git("branch", "duplicate")
+        try git("switch", "-q", "--detach")
+        try git("commit", "--allow-empty", "-qm", "remote only")
+        try git("update-ref", "refs/remotes/test/remote-only", "HEAD")
+        try git("symbolic-ref", "refs/heads/remote-alias", "refs/remotes/test/remote-only")
+        try git("commit", "--allow-empty", "-qm", "tag only")
+        try git("tag", "only-a-tag")
+        try git("switch", "-q", "main")
+        try git("commit", "--allow-empty", "-qm", "main")
+        let main = try git("rev-parse", "HEAD")
+        let worktree = try await tree()
+        let tips = try await client.localHistoryTips(worktree, including: main)
+        XCTAssertEqual(tips, [main, side])
+        let all = try await client.history(worktree, tips: tips, skip: 0, limit: 50)
+        XCTAssertEqual(Set(all.map(\.hash)), [main, side, base])
+        XCTAssertEqual(all.count, 3)
+        XCTAssertEqual(all.last?.hash, base)
+        XCTAssertEqual(Set(try XCTUnwrap(all.first { $0.hash == side }).refs),
+                       ["refs/heads/feature/待合并,1", "refs/heads/duplicate"])
+        let first = try await client.history(worktree, tips: tips, skip: 0, limit: 1)
+        try git("commit", "--allow-empty", "-qm", "new main")
+        try git("branch", "-f", "feature/待合并,1", "main")
+        try git("branch", "-f", "duplicate", "main")
+        let rest = try await client.history(worktree, tips: tips, skip: 1, limit: 50)
+        XCTAssertEqual((first + rest).map(\.hash), all.map(\.hash))
+        let refreshed = try await client.localHistoryTips(worktree, including: nil)
+        XCTAssertEqual(refreshed, [try git("rev-parse", "HEAD")])
+    }
+
+    func testAllLocalBranchesAllowUnbornOrDetachedHeadAndNoImplicitFallback() async throws {
+        let worktree = try await tree()
+        let empty = try await client.localHistoryTips(worktree, including: nil)
+        XCTAssertTrue(empty.isEmpty)
+        try firstCommit()
+        let main = try git("rev-parse", "HEAD")
+        let noFallback = try await client.history(worktree, tips: empty, skip: 0, limit: 3)
+        XCTAssertTrue(noFallback.isEmpty)
+        try git("switch", "-q", "--detach")
+        try git("commit", "--allow-empty", "-qm", "detached change")
+        let detached = try git("rev-parse", "HEAD")
+        let tips = try await client.localHistoryTips(worktree, including: detached)
+        XCTAssertEqual(tips, [detached, main])
+        let page = try await client.history(worktree, tips: tips, skip: 0, limit: 3)
+        XCTAssertEqual(page.map(\.hash), [detached, main])
+        try git("switch", "-q", "--orphan", "unborn")
+        let snapshot = try await client.snapshot(worktree)
+        XCTAssertNil(snapshot.head)
+        let local = try await client.localHistoryTips(worktree, including: snapshot.head)
+        XCTAssertEqual(local, [main])
+    }
+
+    func testAllLocalBranchesRejectRevisionExpressionsAndInvalidTipLists() async throws {
+        try firstCommit()
+        let worktree = try await tree()
+        let main = try git("rev-parse", "HEAD")
+        for invalid in ["--all", "HEAD", "a..b", "abcd", String(repeating: "z", count: 40)] {
+            do {
+                _ = try await client.localHistoryTips(worktree, including: invalid)
+                XCTFail("An unverified HEAD cannot seed a graph")
+            } catch GitReadError.malformed("log") {}
+            do {
+                _ = try await client.history(worktree, tips: [main, invalid], skip: 0, limit: 1)
+                XCTFail("Each hash has to be valid")
+            } catch GitReadError.malformed("log") {}
+        }
+        do {
+            _ = try await client.history(worktree, tips: [main, String(repeating: "1", count: 64)], skip: 0, limit: 1)
+            XCTFail("Mixed hash formats cannot be roots of the same repository")
+        } catch GitReadError.malformed("log") {}
+        do {
+            let excessive = Array(repeating: main, count: GitClient.HistoryLimit.tips + 1)
+            _ = try await client.history(worktree, tips: excessive, skip: 0, limit: 1)
+            XCTFail("The number of arguments must be bounded")
+        } catch is GitClient.HistoryLimit {}
+    }
+
+    func testAllLocalBranchesRejectIncompleteOrExcessiveReferenceLists() async throws {
+        try firstCommit()
+        let worktree = try await tree()
+        let main = try git("rev-parse", "HEAD")
+        // A packed fixture avoids spawning thousands of processes for synonymous branches.
+        let packed = (0..<GitClient.HistoryLimit.branches).map {
+            "\(main) refs/heads/topic-\(String(format: "%05d", $0))\n"
+        }.joined()
+        try write(".git/packed-refs", packed)
+        do {
+            _ = try await client.localHistoryTips(worktree, including: nil)
+            XCTFail("The loose main branch exceeds the packed reference limit")
+        } catch is GitClient.HistoryLimit {}
+        try write(".git/packed-refs", "")
+        try write(".git/refs/heads/broken", "not-a-hash\n")
+        do {
+            _ = try await client.localHistoryTips(worktree, including: main)
+            XCTFail("A skipped broken branch cannot be published as a complete graph")
+        } catch GitReadError.incomplete {}
+    }
+
     func testHistoryAndSnapshotDecorationsPreserveNamespacesAndPunctuation() async throws {
         try firstCommit()
         try git("branch", "release,a")

@@ -18,29 +18,46 @@ struct GitClient: Sendable {
     static var commandCount: UInt64 { GitProcess.commandCount }
 
     func probe(_ directory: String) async throws -> Worktree? {
+        try await discover(directory)?.tree
+    }
+
+    private func discover(_ directory: String) async throws -> (tree: Worktree, hashLength: Int)? {
         try Task.checkCancellation()
         let path = try canonicalDirectory(directory)
         let info = try await GitProcess.run(in: path, [
-            "rev-parse", "--path-format=absolute", "--is-bare-repository",
+            "rev-parse", "--path-format=absolute", "--show-object-format=storage", "--is-bare-repository",
             "--git-dir", "--git-common-dir", "--is-inside-work-tree", "--show-toplevel"
         ], accepting: [0, 128], timeout: 5)
+
+        if info.status != 0 {
+            let error = info.failure("rev-parse")
+            if error == .denied || error == .untrusted { throw error }
+            if info.bytes.isEmpty && !hasRepositoryMarker(at: path) { return nil }
+        }
+        // A 40-digit prefix is a valid abbreviation in a SHA-256 repository.
+        // Read the storage format in this same identity check to reject such roots.
+        guard let end = info.bytes.firstIndex(of: 10) else { throw GitReadError.identityChanged }
+        let hashLength: Int
+        switch String(decoding: info.bytes[..<end], as: UTF8.self) {
+        case "sha1": hashLength = 40
+        case "sha256": hashLength = 64
+        default: throw GitReadError.malformed("rev-parse")
+        }
+        let metadata = info.bytes[(end + 1)...]
 
         // --show-toplevel intentionally fails in bare repositories and .git directories.
         // Accept a bare directory only after a separate successful, bare-safe query.
         if info.status != 0 {
-            let error = info.failure("rev-parse")
-            if error == .denied || error == .untrusted { throw error }
-            if info.bytes.starts(with: "true\n".utf8) {
+            if metadata.starts(with: "true\n".utf8) {
                 let root = try await gitPath("--git-dir", at: path)
                 let common = try await gitPath("--git-common-dir", at: path)
                 guard contains(root, path) else { throw GitReadError.identityChanged }
-                return try identifiedTree(root: root, gitDir: root, common: common, bare: true)
+                return (try identifiedTree(root: root, gitDir: root, common: common, bare: true), hashLength)
             }
-            if info.bytes.isEmpty && !hasRepositoryMarker(at: path) { return nil }
             throw GitReadError.identityChanged
         }
 
-        let lines = info.bytes.split(separator: 10, omittingEmptySubsequences: false)
+        let lines = metadata.split(separator: 10, omittingEmptySubsequences: false)
         guard lines.first == Data("false".utf8), lines.last?.isEmpty == true else {
             throw GitReadError.malformed("rev-parse")
         }
@@ -62,7 +79,7 @@ struct GitClient: Sendable {
         if !tree.isLinked && tree.gitDir != tree.root + "/.git" {
             try await verifySeparateDirectory(tree)
         }
-        return tree
+        return (tree, hashLength)
     }
 
     func worktrees(_ tree: Worktree) async throws -> [TreeListing] {
@@ -111,6 +128,63 @@ struct GitClient: Sendable {
         if let head, !GitParser.validHash(head) { throw GitReadError.malformed("log") }
         try await verify(tree)
         let commits = try await uncheckedHistory(tree, from: head, skip: skip, limit: limit)
+        try checkIdentity(tree)
+        return commits
+    }
+
+    struct HistoryLimit: LocalizedError {
+        static let branches = 4_096
+        // Bound argv even when every tip is a full SHA-256 object name.
+        static let tips = 1_024
+
+        var errorDescription: String? {
+            "本地提交图最多读取 \(Self.branches) 个分支和 \(Self.tips) 个不同的提交起点（含 HEAD），请切换到当前 HEAD。"
+        }
+    }
+
+    /// Capture the roots once per graph. Never use --all or --branches while paging:
+    /// the set would move underneath --skip, causing missing or repeated commits.
+    func localHistoryTips(_ tree: Worktree, including head: String?) async throws -> [String] {
+        if let head, !GitParser.validHash(head) { throw GitReadError.malformed("log") }
+        let hashLength = try await verify(tree)
+        if let head, head.utf8.count != hashLength { throw GitReadError.malformed("log") }
+        let count = HistoryLimit.branches + 1
+        // Only direct local heads are roots. An alias may point at a remote-only
+        // commit. An alias of a local head is already covered by its target.
+        let output = try await GitProcess.run(in: tree.root, tree: tree, [
+            "for-each-ref", "--no-color", "--sort=refname", "--count=\(count)",
+            "--format=%(if)%(symref)%(then)alias%(else)%(objecttype) %(objectname)%(end)", "refs/heads/"
+        ], limit: count * 72) // "commit " + up to 64 hex digits + newline
+        try checkWarnings(output)
+        // Git can exit successfully after warning that a broken ref was ignored.
+        guard output.diagnostics.isEmpty else { throw GitReadError.incomplete }
+        let malformed = GitReadError.malformed("for-each-ref")
+        let rows = output.bytes.split(separator: 10, omittingEmptySubsequences: false)
+        guard rows.last?.isEmpty == true else { throw malformed }
+        guard rows.count - 1 <= HistoryLimit.branches else { throw HistoryLimit() }
+        var tips = head.map { [$0] } ?? []
+        var seen = Set(tips)
+        for row in rows.dropLast() {
+            if row.elementsEqual("alias".utf8) { continue }
+            guard row.starts(with: "commit ".utf8) else { throw malformed }
+            let hash = String(decoding: row.dropFirst(7), as: UTF8.self)
+            guard GitParser.validHash(hash), hash.utf8.count == hashLength else { throw malformed }
+            if seen.insert(hash).inserted {
+                guard tips.count < HistoryLimit.tips else { throw HistoryLimit() }
+                tips.append(hash)
+            }
+        }
+        try checkIdentity(tree)
+        return tips
+    }
+
+    func history(_ tree: Worktree, tips: [String], skip: Int, limit: Int) async throws -> [Commit] {
+        guard tips.count <= HistoryLimit.tips else { throw HistoryLimit() }
+        let hashLength = try await verify(tree)
+        guard tips.allSatisfy({ GitParser.validHash($0) && $0.utf8.count == hashLength }) else {
+            throw GitReadError.malformed("log")
+        }
+        let commits = try await uncheckedHistory(tree, tips: tips, skip: skip, limit: limit)
         try checkIdentity(tree)
         return commits
     }
@@ -189,7 +263,12 @@ struct GitClient: Sendable {
     }
 
     private func uncheckedHistory(_ tree: Worktree, from head: String?, skip: Int, limit: Int) async throws -> [Commit] {
-        guard let head, limit > 0 else { return [] }
+        guard let head else { return [] }
+        return try await uncheckedHistory(tree, tips: [head], skip: skip, limit: limit)
+    }
+
+    private func uncheckedHistory(_ tree: Worktree, tips: [String], skip: Int, limit: Int) async throws -> [Commit] {
+        guard !tips.isEmpty, limit > 0 else { return [] }
         // A ref name can contain a comma. Git forbids ASCII control characters,
         // so unit separators delimit both decorations and HEAD's symbolic pointer.
         let refs = "%(decorate:prefix=,suffix=,separator=%x1f,pointer=%x1f,tag=)"
@@ -198,8 +277,8 @@ struct GitClient: Sendable {
             "--decorate=full", "--decorate-refs=HEAD", "--decorate-refs=refs/heads/*",
             "--decorate-refs=refs/tags/*", "--decorate-refs=refs/remotes/*",
             "--topo-order", "--encoding=UTF-8", "--no-patch", "--no-color", "--no-show-signature", "--no-notes",
-            "--no-ext-diff", "--no-textconv", "--skip=\(max(skip, 0))", "-n", String(limit), head, "--"
-        ])
+            "--no-ext-diff", "--no-textconv", "--skip=\(max(skip, 0))", "-n", String(limit)
+        ] + tips + ["--"])
         return try GitParser.history(result.bytes)
     }
 
@@ -212,9 +291,13 @@ struct GitClient: Sendable {
         return hash
     }
 
-    private func verify(_ tree: Worktree) async throws {
+    @discardableResult
+    private func verify(_ tree: Worktree) async throws -> Int {
         do {
-            guard try await probe(tree.root) == tree else { throw GitReadError.identityChanged }
+            guard let observed = try await discover(tree.root), observed.tree == tree else {
+                throw GitReadError.identityChanged
+            }
+            return observed.hashLength
         } catch GitReadError.invalidPath {
             throw GitReadError.identityChanged
         }
