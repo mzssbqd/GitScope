@@ -214,6 +214,27 @@ final class ScopeModelTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: saved), original)
     }
 
+    func testLargeStatusListsAreReleasedWhenLeavingTheirWorktree() throws {
+        let (model, _, _, _, first, second) = try fixture()
+        defer { model.stop() }
+        let file = FileChange(rawPath: Data("a".utf8), index: ".", working: "M")
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [first])
+        model.overviewVisible = true
+        model.browsing = second
+        for tree in [first, second] {
+            model.snapshots[tree] = GitSnapshot(tree: tree, branch: "local", head: nil, upstream: .unborn,
+                files: Array(repeating: file, count: 2048), stash: 0, commits: [])
+        }
+        model.trimSnapshots()
+        XCTAssertEqual(model.snapshots.count, 2)
+        model.setOverviewVisible(false)
+        XCTAssertNil(model.snapshots[second])
+        XCTAssertEqual(model.overviewStatus(second)?.fileCount, 2048)
+        XCTAssertEqual(model.snapshots[first]?.files.count, 2048)
+        model.reset(to: Focus(phase: .inactive, mode: .idle))
+        XCTAssertTrue(model.snapshots.isEmpty)
+    }
+
     func testOverviewKeepsBranchAndConflictCountsWhenFileListsAreEvicted() async throws {
         let (owner, reader, _, _, first, _) = try fixture()
         owner.stop()

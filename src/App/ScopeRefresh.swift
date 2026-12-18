@@ -76,13 +76,19 @@ extension ScopeModel {
         reading[tree] = nil
         loading.remove(tree)
         if needsReread.remove(tree) != nil { request(tree, priority: focus.targets.contains(tree)) }
+        trimSnapshots()
+    }
+
+    func trimSnapshots() {
         // Only the menu and the open inspector need complete snapshots. Keep counts
         // and branch labels when dropping the file list so filters stay accurate.
-        if snapshots.count > 48 {
-            let keep = Set(focus.targets + [browsing].compactMap { $0 })
-            let overflow = snapshots.count - 48
-            let oldest = snapshots.values.filter { !keep.contains($0.tree) }.sorted { $0.readAt < $1.readAt }
-            for old in oldest.prefix(overflow) {
+        let keep = Set(focus.targets + (overviewVisible ? [browsing].compactMap { $0 } : []))
+        let limit = overviewVisible ? 48 : 8
+        if snapshots.count > limit || snapshots.values.contains(where: { $0.files.count > 512 && !keep.contains($0.tree) }) {
+            let inactive = snapshots.values.filter { !keep.contains($0.tree) }.sorted { $0.readAt > $1.readAt }
+            var room = max(0, limit - keep.count)
+            for old in inactive {
+                if old.files.count <= 512 && room > 0 { room -= 1; continue }
                 compactStatus[old.tree] = WorktreeSummary(old)
                 snapshots[old.tree] = nil
             }
@@ -159,12 +165,14 @@ extension ScopeModel {
         guard let tree else { browsing = nil; updateWatch(); return }
         guard library.allows(tree) else { notice = "此工作树已排除，无法读取。"; return }
         browsing = tree
+        trimSnapshots()
         request(tree, priority: true, maxAge: 3)
         updateWatch()
     }
 
     func setOverviewVisible(_ visible: Bool) {
         overviewVisible = visible
+        if !visible { trimSnapshots() }
         updateWatch()
         if visible {
             refreshOverview()

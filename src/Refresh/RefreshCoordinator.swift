@@ -85,7 +85,10 @@ actor RefreshCoordinator {
         guard jobs[tree]?.id == id, let job = jobs.removeValue(forKey: tree) else { return }
         switch result {
         case .success(let value):
-            cache[tree] = value
+            // A secondary cache must never pin tens of thousands of file records after
+            // the user leaves a large worktree. ScopeModel retains the active snapshot.
+            if value.files.count <= 512 { cache[tree] = value }
+            else { cache.removeValue(forKey: tree) }
             if cache.count > 32, let oldest = cache.min(by: { $0.value.readAt < $1.value.readAt })?.key {
                 cache.removeValue(forKey: oldest)
             }

@@ -209,6 +209,7 @@ final class ScopeModel {
     func reset(to next: Focus) {
         cancelSelection()
         focus = next
+        trimSnapshots()
         focusStart = ProcessInfo.processInfo.systemUptime
         if let session = next.session { baseline = library.visit(for: session.key) }
         if overviewVisible {
