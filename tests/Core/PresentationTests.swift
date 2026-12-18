@@ -15,6 +15,24 @@ import ServiceManagement
 
 final class PresentationTests: XCTestCase {
     @MainActor
+    func testPresenceUsesIndependentSwitchesAndSupportsRecoveryFromBothHidden() {
+        let settings = Preferences(nil)
+        var applied = [AppPresence]()
+        settings.onPresenceChange = { applied.append($0) }
+        XCTAssertTrue(settings.presence.menuBar)
+        XCTAssertTrue(settings.presence.dock)
+        settings.presence.menuBar = false
+        XCTAssertEqual(settings.presence, AppPresence(menuBar: false, dock: true))
+        settings.presence.dock = false
+        XCTAssertTrue(settings.presence.bothHidden)
+        settings.presence.menuBar = true
+        XCTAssertEqual(settings.presence, AppPresence(menuBar: true, dock: false))
+        settings.presence = AppPresence()
+        settings.presence = AppPresence()
+        XCTAssertEqual(applied.count, 4)
+        XCTAssertEqual(applied.last, AppPresence())
+    }
+    @MainActor
     func testLoginRequiresAnExplicitActionAndReportsApprovalOrDenial() async {
         let stub = LoginStub()
         let control = LoginController(stub)

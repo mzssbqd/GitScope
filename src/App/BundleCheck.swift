@@ -75,6 +75,16 @@ final class BundleCheck {
                 case "history": app.openOverview(model.focus.targets.first, page: .history)
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
                 case "settings": model.settingsPage = 0; app.openSettings()
+                case "check-entries-on": app.checkSystemPresence(true)
+                case "check-entries-off": app.checkSystemPresence(false)
+                case "toggle-menu": model.preferences.presence.menuBar.toggle()
+                case "toggle-dock": model.preferences.presence.dock.toggle()
+                case "restore-entries": model.preferences.presence = AppPresence()
+                case "reopen": _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+                case "clear-entries":
+                    for key in ["showDock", "showMenuBar", "interfaceTheme"] { testDefaults.removeObject(forKey: key) }
+                    output["cleared"] = testDefaults.object(forKey: "showMenuBar") == nil
+                        && testDefaults.object(forKey: "showDock") == nil
                 case "full-density": model.preferences.density = .full
                 case "clear-density":
                     testDefaults.removeObject(forKey: "density")
@@ -82,8 +92,9 @@ final class BundleCheck {
                 case "scan-settings": model.settingsPage = 1; app.openSettings()
                 case "binding-settings": model.settingsPage = 2; app.openSettings()
                 case "diagnostics": model.settingsPage = 3; app.openSettings()
-                case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-                case "light": NSApp.appearance = NSAppearance(named: .aqua)
+                case "dark": model.preferences.theme = .dark
+                case "light": model.preferences.theme = .light
+                case "system": model.preferences.theme = .system
                 case "small": app.overviewWindow?.setContentSize(NSSize(width: 780, height: 545))
                 case "wide": app.overviewWindow?.setContentSize(NSSize(width: 1100, height: 700))
                 case "show-popover":
@@ -164,6 +175,12 @@ final class BundleCheck {
                 output["elapsed"] = (ProcessInfo.processInfo.systemUptime - start) * 1000
                 output["phase"] = String(describing: model.focus.phase)
                 output["density"] = model.preferences.density.rawValue
+                output["theme"] = model.preferences.theme.rawValue
+                output["showMenu"] = model.preferences.presence.menuBar
+                output["showDock"] = model.preferences.presence.dock
+                output["statusVisible"] = app.item.isVisible
+                output["statusWidth"] = app.item.button?.bounds.width ?? 0
+                output["dockActive"] = NSApp.activationPolicy() == .regular
                 output["pinned"] = model.library.pinned != nil
                 output["targets"] = model.focus.targets.map(\.name)
                 output["session"] = model.focus.session?.key.id ?? ""

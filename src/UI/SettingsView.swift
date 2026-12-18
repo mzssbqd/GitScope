@@ -38,6 +38,17 @@ struct SettingsView: View {
     private var general: some View {
         @Bindable var preferences = model.preferences
         return Form {
+            Section("应用入口") {
+                Toggle("在菜单栏显示", isOn: $preferences.presence.menuBar)
+                Toggle("在扩展坞显示", isOn: $preferences.presence.dock)
+                if preferences.presence.bothHidden {
+                    Text("两个入口均已隐藏。可从 Finder 重新打开 GitScope 恢复。")
+                    Button("恢复两个入口") { preferences.presence = AppPresence() }
+                }
+                Picker("外观", selection: $preferences.theme) {
+                    ForEach(InterfaceTheme.allCases) { Text($0.rawValue).tag($0) }
+                }
+            }
             Section("菜单栏") {
                 Picker("显示内容", selection: $preferences.density) {
                     ForEach(DisplayDensity.allCases) { Text($0.rawValue).tag($0) }

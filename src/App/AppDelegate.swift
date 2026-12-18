@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Observation
 import ServiceManagement
 import SwiftUI
@@ -28,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var lastLabel: MenuLabel?
     private var verification = false
     private var login: LoginController!
+    private var menuBarToggle: NSMenuItem?
+    private var dockToggle: NSMenuItem?
+    private var checkingVisibility = false
 
     private lazy var actions = WindowActions(
         overview: { [weak self] tree, page in self?.openOverview(tree, page: page) },
@@ -54,6 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex", isDirectory: true)
         configure(ScopeModel(store: LocalStore(directory: LocalStore.applicationDirectory),
                              reader: DesktopReader(home: home), preferences: Preferences()))
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let loginLaunch = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+            == OSType(keyAELaunchedAsLogInItem)
+        if !loginLaunch && !CommandLine.arguments.contains("--background") {
+            openOverview(nil, page: .changes)
+        }
     }
 
     private func configure(_ scope: ScopeModel) {
@@ -61,7 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         login = LoginController(SMAppService.mainApp)
         installMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if verification { item.isVisible = false }
+        scope.preferences.onPresenceChange = { [weak self] value in self?.applyPresence(value) }
+        scope.preferences.onThemeChange = { [weak self] value in self?.applyTheme(value) }
+        applyPresence(scope.preferences.presence)
+        applyTheme(scope.preferences.theme)
         if let button = item.button {
             button.imagePosition = .imageLeading
             button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -106,12 +119,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         file.addItem(withTitle: "添加项目…", action: #selector(selectProject), keyEquivalent: "o").target = self
         file.addItem(withTitle: "刷新", action: #selector(wake), keyEquivalent: "r").target = self
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let view = submenu("显示")
+        menuBarToggle = view.addItem(withTitle: "在菜单栏显示", action: #selector(toggleMenuBar), keyEquivalent: "")
+        menuBarToggle?.target = self
+        dockToggle = view.addItem(withTitle: "在扩展坞显示", action: #selector(toggleDock), keyEquivalent: "")
+        dockToggle?.target = self
+        view.addItem(.separator())
+        view.addItem(withTitle: "恢复两个入口", action: #selector(restorePresence), keyEquivalent: "").target = self
         let edit = submenu("编辑")
         edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "打开 GitScope", action: #selector(showAll), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let toggle = menu.addItem(withTitle: "在菜单栏显示", action: #selector(toggleMenuBar), keyEquivalent: "")
+        toggle.target = self
+        toggle.state = model?.preferences.presence.menuBar == true ? .on : .off
+        return menu
+    }
+
+    @objc private func toggleMenuBar() { model.preferences.presence.menuBar.toggle() }
+    @objc private func toggleDock() { model.preferences.presence.dock.toggle() }
+    @objc private func restorePresence() { model.preferences.presence = AppPresence() }
+
+    private func applyTheme(_ theme: InterfaceTheme) {
+        switch theme {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func applyPresence(_ value: AppPresence) {
+        menuBarToggle?.state = value.menuBar ? .on : .off
+        dockToggle?.state = value.dock ? .on : .off
+        if !value.menuBar && popover.isShown { popover.performClose(nil) }
+        let live = !verification || checkingVisibility
+        item.isVisible = live && value.menuBar
+        let desired: NSApplication.ActivationPolicy = live ? (value.dock ? .regular : .accessory) : .prohibited
+        guard NSApp.activationPolicy() != desired else { return }
+        let front = NSApp.keyWindow
+        let restoreWindow = !verification && NSApp.isActive && front?.isVisible == true
+        guard NSApp.setActivationPolicy(desired) else {
+            model.notice = "系统没有应用扩展坞设置，请重新切换。"
+            let actual = NSApp.activationPolicy() == .regular
+            if !verification && value.dock != actual { model.preferences.presence.dock = actual }
+            return
+        }
+        // Changing from a Dock app to an accessory can hide the active settings window.
+        if restoreWindow, let front {
+            DispatchQueue.main.async { [weak self, weak front] in
+                guard let self, let front, front === self.settingsWindow || front === self.overviewWindow,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                      || NSApp.isHidden else { return }
+                if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+                front.orderFront(nil)
+            }
+        }
+    }
+
+    /// The regular offline checks never register visible items in the user's menu or Dock.
+    func checkSystemPresence(_ enabled: Bool) {
+        guard verification else { return }
+        checkingVisibility = enabled
+        applyPresence(model.preferences.presence)
     }
 
     private func trackStatus() {
@@ -249,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window?.contentView?.layoutSubtreeIfNeeded()
             return
         }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -263,9 +342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard model != nil, !verification else { return true }
+        guard model != nil else { return true }
         openOverview(nil, page: .changes)
-        return true
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

@@ -334,6 +334,32 @@ def capture(client, destination, name):
             shutil.copyfile(source, destination / (name + "-" + item + ".png"))
 
 
+def check_entries(client, live=False):
+    """The explicit live option briefly registers this isolated process in the menu and Dock."""
+    combos = []
+    try:
+        if live:
+            client.query("check-entries-on")
+        for command, menu, dock in [("inspect", True, True), ("toggle-menu", False, True),
+                                    ("toggle-dock", False, False), ("toggle-menu", True, False),
+                                    ("toggle-dock", True, True)]:
+            client.query(command)
+            if live:
+                time.sleep(.42)
+            info = client.query()
+            assert (info["showMenu"], info["showDock"]) == (menu, dock), info
+            assert (info["statusVisible"], info["dockActive"]) == (menu and live, dock and live), info
+            if live and menu:
+                assert info["statusWidth"] > 0, info
+            combos.append([menu, dock])
+        client.query("toggle-dock")
+        client.query("toggle-menu")
+    finally:
+        if live:
+            client.query("check-entries-off")
+    return {"combinations": combos, "nativeRegistration": live}
+
+
 def exercise(executable, fixture, options):
     result = {}
     roots = (fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large, *fixture.clones.values())
@@ -526,12 +552,23 @@ def exercise(executable, fixture, options):
         fixture.select("C")
         assert client.query("full-density")["density"] == "完整"
         client.wait(lambda r: "main" in r["visibleLabel"])
+        result["entries"] = check_entries(client, options.check_entries)
+        assert client.query("dark")["theme"] == "深色"
     finally:
         client.finish()
     client = Client(executable, fixture)
     try:
         restored = client.target("Aurora")
         assert restored["pinned"] and restored["density"] == "完整" and "main" in restored["visibleLabel"], restored
+        assert not restored["showMenu"] and not restored["showDock"] and restored["theme"] == "深色", restored
+        assert client.query("reopen")["overview"]
+        assert client.query("settings")["settings"]
+        both = client.query("restore-entries")
+        assert both["showMenu"] and both["showDock"]
+        client.query("system")
+        assert client.query("clear-entries")["cleared"]
+        client.query("close")
+        result["hiddenRestartAndRecovery"] = True
         assert client.query("clear-density")["cleared"]
         result["densityRestored"] = True
         client.query("follow")
@@ -560,6 +597,8 @@ def main():
     parser.add_argument("--background-rounds", type=int, default=0,
                         help="even count of additional switches with commits to the inactive checkout")
     parser.add_argument("--capture", type=Path)
+    parser.add_argument("--check-entries", action="store_true",
+                        help="temporarily display the test process's menu and Dock entries; windows remain hidden")
     args = parser.parse_args()
     if args.switches < 2 or args.idle < 1:
         parser.error("at least two switches and one second of idle sampling required")
