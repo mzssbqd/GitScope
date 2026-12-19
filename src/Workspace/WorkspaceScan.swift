@@ -25,6 +25,14 @@ struct WorkspaceScope {
         excluded = Set(options.excludedNames.map { $0.lowercased() })
     }
 
+    /// Git may retain the physical spelling even after the checkout goes offline.
+    static func stablePath(_ path: String) -> String {
+        if path.hasPrefix("/private/tmp/") || path.hasPrefix("/private/var/") {
+            return String(path.dropFirst(8))
+        }
+        return path
+    }
+
     static func physical(_ path: String) -> String? {
         guard path.hasPrefix("/"), !path.utf8.contains(0), let buffer = realpath(path, nil) else { return nil }
         defer { free(buffer) }

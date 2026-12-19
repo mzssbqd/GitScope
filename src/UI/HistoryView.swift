@@ -519,9 +519,12 @@ struct RelatedTreesView: View {
                 let result = try await model.resolver.scan(path, options: model.library.options, force: true)
                 try Task.checkCancellation()
                 if let found = result.trees.first(where: {
-                    $0.commonDir == snapshot.tree.commonDir && samePath($0.root, path)
+                    $0.repositoryID == snapshot.tree.repositoryID && samePath($0.root, path)
                 }), model.library.allows(found) {
-                    model.library.setProject(ProjectGroup(directory: found.root, trees: [found], nested: false))
+                    if !model.groups.contains(where: { $0.id == found.repositoryID }) {
+                        model.library.setProject(ProjectGroup(directory: found.root, trees: [found], nested: false))
+                    }
+                    model.syncRepositories()
                     browser.select(found, model: model)
                 } else { message = result.warnings.first ?? "工作树已变化或不在允许范围内。" }
             } catch is CancellationError { return }
@@ -564,12 +567,6 @@ struct RelatedTreesView: View {
     }
 
     private func samePath(_ lhs: String, _ rhs: String) -> Bool {
-        func stable(_ path: String) -> String {
-            if path.hasPrefix("/private/tmp/") || path.hasPrefix("/private/var/") {
-                return String(path.dropFirst(8))
-            }
-            return path
-        }
-        return stable(lhs) == stable(rhs)
+        WorkspaceScope.stablePath(lhs) == WorkspaceScope.stablePath(rhs)
     }
 }

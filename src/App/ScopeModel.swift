@@ -50,6 +50,11 @@ final class ScopeModel {
     }
     var settingsPage = 0
     var scanning = false
+    var repositoryMembers: [String: [Worktree]] = [:]
+    var repositoryWarnings: [String: String] = [:]
+    @ObservationIgnored var repositorySync: Task<Void, Never>?
+    @ObservationIgnored var registrationStamps: [String: DirectoryStamp] = [:]
+    @ObservationIgnored var lastRegistrationCheck = 0.0
     var inPicker = false
     var pickerChoices: [Worktree] = []
     var pickerWarning: String?
@@ -102,6 +107,7 @@ final class ScopeModel {
         sampleVersion &+= 1
         loop?.cancel()
         projectScan?.cancel()
+        repositorySync?.cancel()
         cancelSelection()
         store.flush()
     }
@@ -186,6 +192,9 @@ final class ScopeModel {
         }
         if overviewVisible && now - lastOverview > 30 {
             refreshOverview()
+        } else if overviewVisible && showingSidebar && now - lastRegistrationCheck > 2 {
+            lastRegistrationCheck = now
+            syncRepositories(onlyChanged: true)
         }
     }
 
@@ -339,6 +348,7 @@ final class ScopeModel {
             log("目标解析", library.bindingFor(focus.session) == nil ? "唯一匹配" : "恢复绑定", duration)
             updateWatch()
             for tree in trees { request(tree, priority: true) }
+            syncRepositories()
         case .choose(let choices, let reason):
             let choices = choices.filter(library.allows)
             guard !choices.isEmpty else {
@@ -380,6 +390,7 @@ final class ScopeModel {
                 focus = Focus(phase: .ready, mode: .fixed, targets: [tree], reason: "已固定到此工作树")
                 updateWatch()
                 request(tree, priority: true)
+                syncRepositories()
             } catch {
                 guard let self, !Task.isCancelled, ledger.generation == generation else { return }
                 focus = Focus(phase: .unavailable, mode: .fixed, reason: "固定工作树待确认 · " + error.localizedDescription)

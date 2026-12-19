@@ -158,6 +158,7 @@ extension ScopeModel {
             request(browsing, priority: true, maxAge: force ? 0 : 8)
         }
         guard showingSidebar else { return }
+        syncRepositories()
         for tree in knownTrees where tree != browsing && !focus.targets.contains(tree) {
             request(tree, priority: false, maxAge: force ? 0 : 30)
         }
@@ -182,6 +183,8 @@ extension ScopeModel {
     /// A collapsed list needs no background status queries. Do not interrupt
     /// an open inspector or previews in the independent session picker.
     func releaseListReads() {
+        repositorySync?.cancel()
+        repositorySync = nil
         var keep = Set(focus.targets + focus.candidates + pickerChoices)
         if overviewVisible, let browsing { keep.insert(browsing) }
         for tree in Array(reading.keys) where !keep.contains(tree) {

@@ -9,6 +9,11 @@ struct Worktree: Hashable, Codable, Sendable, Identifiable {
     var repositoryIdentity: String? = nil
     var id: String { [root, gitDir, commonDir, repositoryIdentity ?? ""].joined(separator: "\u{0}") }
     var isLinked: Bool { !isBare && gitDir != commonDir }
+    /// The last identity component belongs to the common Git directory.
+    /// A new repository created at an old path must not inherit its worktrees.
+    var repositoryID: String {
+        commonDir + "\u{0}" + (repositoryIdentity?.split(separator: "/").last.map(String.init) ?? "")
+    }
     var name: String { URL(fileURLWithPath: root).lastPathComponent }
     var kind: String { isBare ? "裸仓库" : (isLinked ? "独立工作树" : "主工作树") }
 }

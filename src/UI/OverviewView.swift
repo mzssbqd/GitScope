@@ -13,6 +13,7 @@ final class BrowserState {
     var page: DetailPage = .changes
     var search = ""
     var filter: RepositoryFilter = .all
+    var collapsedRepositories = Set<String>()
     var fileQuery = ""
     var rawPatch = false
     var cachedPatch = false
@@ -367,27 +368,39 @@ struct ProjectSidebar: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     let groups = model.groups
-                    ForEach(groups) { group in
-                        let manual = !group.id.hasPrefix(":")
-                        let rows = group.trees.filter(matches)
-                        if !rows.isEmpty || (manual && browser.filter == .all && browser.search.isEmpty) {
-                            HStack(spacing: 6) {
-                                Text(title(group)).font(.system(size: 12.5, weight: .medium))
-                                    .lineLimit(1).truncationMode(.middle).help(manual ? group.directory : title(group))
-                                Text("\(rows.count)").font(Ink.caption)
-                                Spacer(minLength: 0)
-                                if manual { options(group) }
-                            }.foregroundStyle(Ink.muted).padding(.horizontal, 11).frame(height: 32)
-                            if group.trees.isEmpty {
-                                Text("无其他可见工作树").foregroundStyle(Ink.muted).font(Ink.caption).padding(.horizontal, 11)
+                    let visible = groups.compactMap(filtered)
+                    ForEach(visible) { group in
+                        let collapsed = browser.collapsedRepositories.contains(group.id)
+                            && browser.search.isEmpty && browser.filter == .all
+                        HStack(spacing: 6) {
+                            Button {
+                                if collapsed { browser.collapsedRepositories.remove(group.id) }
+                                else { browser.collapsedRepositories.insert(group.id) }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                        .font(.system(size: 11, weight: .semibold)).frame(width: 12)
+                                    Text(group.name.singleLine).font(.system(size: 14, weight: .semibold))
+                                        .lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.main)
+                                    Text("\(group.trees.count)").font(Ink.caption).monospacedDigit()
+                                    Spacer(minLength: 0)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(group.directory)
+                            .disabled(!browser.search.isEmpty || browser.filter != .all)
+                            if let warning = model.repositoryWarnings[group.id] {
+                                Image(systemName: "exclamationmark.triangle").foregroundStyle(Ink.gold)
+                                    .help("工作树列表未更新 · " + warning)
                             }
-                            ForEach(rows) { tree in
+                            if !group.projects.isEmpty { options(group.projects) }
+                        }.foregroundStyle(Ink.muted).padding(.horizontal, 10).frame(height: 36)
+                        if !collapsed {
+                            ForEach(group.trees) { tree in
                                 SidebarTree(model: model, browser: browser, tree: tree,
-                                            relativeTo: manual ? group.directory : nil, dismissOnPick: dismissOnPick)
+                                            repositoryName: group.name, dismissOnPick: dismissOnPick)
                             }
                         }
                     }
-                    if groups.isEmpty || !groups.contains(where: { $0.trees.contains(where: matches) }) {
+                    if visible.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "folder.badge.questionmark").font(.system(size: 28))
                             Text(groups.isEmpty ? "尚未添加项目" : "没有匹配的仓库").font(.system(size: 14))
@@ -402,30 +415,40 @@ struct ProjectSidebar: View {
         }
     }
 
-    private func options(_ group: ProjectGroup) -> some View {
+    private func options(_ projects: [ProjectGroup]) -> some View {
         Menu {
-            Button("重新扫描") { model.addProject(group.directory, nested: group.nested) }
-            Button(group.nested ? "隐藏嵌套仓库" : "包含嵌套仓库") {
-                model.addProject(group.directory, nested: !group.nested)
+            if projects.count == 1, let project = projects.first {
+                projectActions(project)
+            } else {
+                ForEach(projects) { project in
+                    Menu(project.directory.singleLine) { projectActions(project) }
+                }
             }
-            Button("在 Finder 中显示") { SystemAction.reveal(group.directory) }
-            Divider()
-            Button("从监控列表移除") { model.removeProject(group) }
         } label: { Image(systemName: "ellipsis") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("管理项目组")
-    }
-    private func title(_ group: ProjectGroup) -> String {
-        switch group.id {
-        case ":focused": model.focus.mode.rawValue
-        case ":choices": "待确认的候选仓库"
-        case ":recent": "最近查看"
-        default: group.name.singleLine
-        }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("管理监控目录")
     }
 
-    private func matches(_ tree: Worktree) -> Bool {
-        let snapshot = model.overviewStatus(tree)
+    @ViewBuilder private func projectActions(_ group: ProjectGroup) -> some View {
+        Text(group.directory.singleLine)
+        Button("重新扫描") { model.addProject(group.directory, nested: group.nested) }
+        Button(group.nested ? "隐藏嵌套仓库" : "包含嵌套仓库") {
+            model.addProject(group.directory, nested: !group.nested)
+        }
+        Button("在 Finder 中显示") { SystemAction.reveal(group.directory) }
+        Divider()
+        Button("从监控列表移除此目录") { model.removeProject(group) }
+    }
+
+    private func filtered(_ group: SidebarRepository) -> SidebarRepository? {
         let search = browser.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = search.isEmpty || group.name.localizedCaseInsensitiveContains(search)
+        var result = group
+        result.trees = group.trees.filter { matches($0, search: all ? "" : search) }
+        return result.trees.isEmpty ? nil : result
+    }
+
+    private func matches(_ tree: Worktree, search: String) -> Bool {
+        let snapshot = model.overviewStatus(tree)
         let match = search.isEmpty || tree.root.localizedCaseInsensitiveContains(search) ||
             snapshot?.branchLabel.localizedCaseInsensitiveContains(search) == true
         guard match else { return false }
@@ -441,9 +464,17 @@ private struct SidebarTree: View {
     let model: ScopeModel
     let browser: BrowserState
     let tree: Worktree
-    let relativeTo: String?
+    let repositoryName: String
     let dismissOnPick: Bool
     @State private var hovered = false
+
+    private var label: String {
+        guard tree.isLinked else { return tree.kind }
+        if tree.name == repositoryName {
+            return URL(fileURLWithPath: tree.root).deletingLastPathComponent().lastPathComponent.singleLine
+        }
+        return tree.name.singleLine
+    }
 
     var body: some View {
         let summary = model.overviewStatus(tree)
@@ -454,9 +485,15 @@ private struct SidebarTree: View {
                 RepositoryIcon(tree: tree, side: 24)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
-                        Text(tree.relativeName(to: relativeTo)).font(.system(size: 15.5, weight: .semibold))
+                        Text(label).font(.system(size: 15.5, weight: .semibold))
                             .lineLimit(1).truncationMode(.middle)
                         if pinned { Image(systemName: "pin.fill").font(.system(size: 12)) }
+                        else if model.focus.targets.contains(tree) {
+                            Text(model.focus.mode.rawValue).font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Ink.accent).fixedSize()
+                        } else if model.focus.candidates.contains(tree) {
+                            Text("待确认").font(.system(size: 11)).foregroundStyle(Ink.gold).fixedSize()
+                        }
                         Spacer(minLength: 0)
                         if model.errors[tree] != nil {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Ink.red)

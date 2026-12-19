@@ -35,7 +35,7 @@ open tmp/build/Build/Products/Release/GitScope.app
   <img src="docs/images/group.png" width="46%" align="top" alt="三个仓库分别显示工作树、分支和改动状态">
 </p>
 
-同一仓库的不同工作树分开显示。多个会话同时在同一工作树上执行任务时，弹窗可显示[并行任务提醒](docs/usage.md#同时工作的提醒)。
+侧边栏按仓库分组，主工作树排在首行，各工作树分别显示分支和改动数。展开侧边栏后，GitScope 会自动同步工作树的新增和移除。多个会话同时在同一工作树上执行任务时，弹窗可显示[并行任务提醒](docs/usage.md#同时工作的提醒)。
 
 ## 文件差异
 

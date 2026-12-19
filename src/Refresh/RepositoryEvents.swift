@@ -14,17 +14,17 @@ struct RepositoryWatchIndex: Sendable {
 
     init(_ trees: Set<Worktree>) {
         count = trees.count
-        let roots = Dictionary(grouping: trees, by: { Self.normalized($0.root) })
+        let roots = Dictionary(grouping: trees, by: { WorkspaceScope.stablePath($0.root) })
         for tree in trees {
             // A selected submodule can also change its parent repository's status.
             var affected: Set<Worktree> = [tree]
-            var cursor = Self.normalized(tree.root)[...]
+            var cursor = WorkspaceScope.stablePath(tree.root)[...]
             while let slash = cursor.lastIndex(of: "/") {
                 cursor = cursor[..<slash]
                 if let parents = roots[String(cursor)] { affected.formUnion(parents) }
             }
             for path in [tree.root, tree.gitDir, tree.commonDir] {
-                owners[Self.normalized(path), default: []].formUnion(affected)
+                owners[WorkspaceScope.stablePath(path), default: []].formUnion(affected)
             }
         }
     }
@@ -34,22 +34,13 @@ struct RepositoryWatchIndex: Sendable {
     func affected(by path: String) -> Set<Worktree> {
         // The nearest registered Git directory identifies private worktree
         // metadata. Shared refs map to every checkout of that repository.
-        var cursor = Self.normalized(path)[...]
+        var cursor = WorkspaceScope.stablePath(path)[...]
         while !cursor.isEmpty {
             if let matches = owners[String(cursor)] { return matches }
             guard let slash = cursor.lastIndex(of: "/") else { break }
             cursor = cursor[..<slash]
         }
         return []
-    }
-
-    private static func normalized(_ path: String) -> String {
-        // A removed directory cannot be canonicalized via realpath. Use the
-        // same two macOS aliases as Foundation without touching the filesystem.
-        if path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") {
-            return String(path.dropFirst(8))
-        }
-        return path
     }
 }
 

@@ -1,24 +1,106 @@
 import Foundation
 
+struct SidebarRepository: Identifiable {
+    let id: String
+    var trees: [Worktree]
+    let projects: [ProjectGroup]
+
+    var directory: String {
+        if let main = trees.first(where: { !$0.isLinked }) { return main.root }
+        let common = URL(fileURLWithPath: trees[0].commonDir, isDirectory: true)
+        return common.lastPathComponent == ".git" ? common.deletingLastPathComponent().path : common.path
+    }
+
+    var name: String { URL(fileURLWithPath: directory).lastPathComponent }
+}
+
 extension ScopeModel {
-    var groups: [ProjectGroup] {
+    /// Project directories are scan settings, not section identifiers. A parent
+    /// directory can contribute to several repositories and vice versa.
+    var groups: [SidebarRepository] {
+        var sources = focus.targets
+        sources += library.projects.flatMap(\.trees)
+        sources += focus.candidates
+        sources += library.visits.flatMap(\.selection.trees)
         var seen = Set<Worktree>()
-        var result: [ProjectGroup] = []
-        func add(_ directory: String, trees: [Worktree], nested: Bool, keepEmpty: Bool = false) {
-            let items = trees.filter { library.allows($0) && seen.insert($0).inserted }
-            if items.isEmpty && !keepEmpty { return }
-            result.append(ProjectGroup(directory: directory, trees: items, nested: nested))
+        var order: [String] = []
+        var seeds: [String: [Worktree]] = [:]
+        for tree in sources where library.allows(tree) && seen.insert(tree).inserted {
+            if seeds[tree.repositoryID] == nil { order.append(tree.repositoryID) }
+            seeds[tree.repositoryID, default: []].append(tree)
         }
-        add(":focused", trees: focus.targets, nested: false)
-        for group in library.projects {
-            add(group.directory, trees: group.trees, nested: group.nested, keepEmpty: true)
+        return order.compactMap { id in
+            let members = repositoryMembers[id] ?? seeds[id] ?? []
+            let trees = members.filter(library.allows).sorted {
+                if $0.isLinked != $1.isLinked { return !$0.isLinked }
+                return $0.root.localizedStandardCompare($1.root) == .orderedAscending
+            }
+            guard !trees.isEmpty else { return nil }
+            let projects = library.projects.filter { $0.trees.contains { $0.repositoryID == id } }
+            return SidebarRepository(id: id, trees: trees, projects: projects)
         }
-        add(":choices", trees: focus.candidates, nested: false)
-        add(":recent", trees: library.visits.flatMap(\.selection.trees), nested: false)
-        return result
     }
 
     var knownTrees: [Worktree] { groups.flatMap(\.trees) }
+
+    func syncRepositories(onlyChanged: Bool = false) {
+        guard overviewVisible, showingSidebar, !stopped else { return }
+        if onlyChanged && repositorySync != nil { return }
+        repositorySync?.cancel()
+        let repositories = groups
+        let options = library.options
+        let stamps = registrationStamps
+        repositorySync = Task(priority: .utility) { [weak self, resolver] in
+            for repository in repositories {
+                guard !Task.isCancelled else { return }
+                let id = repository.id
+                let stamp = await resolver.registrationStamp(repository.trees[0])
+                if onlyChanged, stamps[id] == stamp { continue }
+                do {
+                    let trees = try await resolver.repositoryTrees(repository.trees, options: options)
+                    guard let self, !Task.isCancelled else { return }
+                    registrationStamps[id] = stamp
+                    repositoryWarnings[id] = nil
+                    applyMembership(trees, to: repository)
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    repositoryWarnings[id] = error.localizedDescription
+                }
+            }
+            if !Task.isCancelled { self?.repositorySync = nil }
+        }
+    }
+
+    private func applyMembership(_ trees: [Worktree], to repository: SidebarRepository) {
+        let members = Set(trees)
+        let old = Set(repository.trees)
+        if repositoryMembers[repository.id] != trees { repositoryMembers[repository.id] = trees }
+        for tree in members.subtracting(old) where !focus.targets.contains(tree) {
+            request(tree, priority: false, maxAge: 30)
+        }
+        let removed = old.subtracting(members)
+        guard !removed.isEmpty else { return }
+        for tree in removed where !focus.targets.contains(tree) { discardStatus(tree) }
+        if let browsing, removed.contains(browsing) { browse(nil) }
+
+        // Keep monitoring the repository when a manually added checkout goes away.
+        // Never rewrite session evidence, explicit bindings or a pinned target.
+        guard let main = trees.first(where: { !$0.isLinked }) else { return }
+        var projects = library.projects
+        for project in repository.projects where project.trees.count == 1 {
+            let tree = project.trees[0]
+            guard tree.isLinked, removed.contains(tree), project.directory == tree.root,
+                  let index = projects.firstIndex(of: project) else { continue }
+            if let replacement = trees.first(where: { $0.root == tree.root }) {
+                projects[index].trees = [replacement]
+            } else if projects.contains(where: { $0.trees.contains(main) || $0.id == main.root }) {
+                projects.remove(at: index)
+            } else {
+                projects[index] = ProjectGroup(directory: main.root, trees: [main], nested: false)
+            }
+        }
+        if projects != library.projects { library.projects = projects }
+    }
 
     func bind(_ trees: [Worktree], key: SessionKey) {
         guard let session = focus.session, session.key == key, library.pinned == nil, !trees.isEmpty,
@@ -116,24 +198,35 @@ extension ScopeModel {
     func removeProject(_ group: ProjectGroup) {
         projectScan?.cancel()
         scanning = false
+        repositorySync?.cancel()
+        repositorySync = nil
+        let previous = Set(knownTrees)
         library.projects.removeAll { $0.id == group.id }
         let remaining = Set(knownTrees)
-        for tree in group.trees where !remaining.contains(tree) {
-            reading.removeValue(forKey: tree)?.cancel()
-            loading.remove(tree)
-            needsReread.remove(tree)
-            snapshots[tree] = nil
-            compactStatus[tree] = nil
-            errors[tree] = nil
-            validated.remove(tree)
-            Task { await coordinator.invalidate(tree) }
-        }
+        for tree in previous.subtracting(remaining) { discardStatus(tree) }
         if let browsing, !remaining.contains(browsing) { browse(nil) }
+        syncRepositories()
+    }
+
+    private func discardStatus(_ tree: Worktree) {
+        reading.removeValue(forKey: tree)?.cancel()
+        loading.remove(tree)
+        needsReread.remove(tree)
+        snapshots[tree] = nil
+        compactStatus[tree] = nil
+        errors[tree] = nil
+        validated.remove(tree)
+        Task { await coordinator.invalidate(tree) }
     }
 
     func updateScope(roots: [String], exclusions: [String]) {
         projectScan?.cancel()
         scanning = false
+        repositorySync?.cancel()
+        repositorySync = nil
+        repositoryMembers.removeAll()
+        repositoryWarnings.removeAll()
+        registrationStamps.removeAll()
         library.allowedRoots = roots
         library.excludedNames = exclusions
         validated.removeAll()

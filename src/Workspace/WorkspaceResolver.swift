@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 protocol WorkspaceProbing: Sendable {
@@ -71,6 +72,64 @@ actor WorkspaceResolver {
 
     func validate(_ tree: Worktree, options: ScanOptions) async throws {
         _ = try await validate([tree], scope: WorkspaceScope(options))
+    }
+
+    func registrationStamp(_ tree: Worktree) -> DirectoryStamp? {
+        DirectoryStamp(tree.commonDir + "/worktrees")
+    }
+
+    /// Sidebar discovery is independent of the session's selection and bindings.
+    func repositoryTrees(_ known: [Worktree], options: ScanOptions) async throws -> [Worktree] {
+        guard let first = known.first else { return [] }
+        let scope = WorkspaceScope(options)
+        var anchor = first
+        // A saved linked checkout may already have been removed. Only use the
+        // inferred main checkout if its common directory still has the same identity.
+        if first.isLinked {
+            let common = URL(fileURLWithPath: first.commonDir, isDirectory: true)
+            let root = common.lastPathComponent == ".git" ? common.deletingLastPathComponent().path : common.path
+            if let path = try? scope.directory(root), path == root,
+               let main = try? await git.probe(path), main.root == path, !main.isLinked,
+               main.repositoryID == first.repositoryID {
+                anchor = main
+            }
+        }
+        guard try scope.directory(anchor.root) == anchor.root else { throw GitReadError.identityChanged }
+        let rows = try await git.worktrees(anchor)
+        let root = WorkspaceScope.stablePath(anchor.root)
+        guard rows.contains(where: { !$0.prunable && WorkspaceScope.stablePath($0.path) == root })
+        else { throw GitOwnershipError.invalidRegistration }
+
+        let previous = Dictionary(grouping: known, by: { WorkspaceScope.stablePath($0.root) })
+        var trees = [anchor]
+        for row in rows {
+            try Task.checkCancellation()
+            let path = WorkspaceScope.stablePath(row.path)
+            guard path != root else { continue }
+            do {
+                guard !row.prunable, try scope.directory(row.path) == path else {
+                    throw GitOwnershipError.invalidRegistration
+                }
+                _ = try WorkspaceScope.marker(in: path)
+                guard let tree = try await git.probe(path), tree.root == path,
+                      tree.repositoryID == anchor.repositoryID else { throw GitReadError.identityChanged }
+                trees.append(tree)
+            } catch {
+                try propagateCancellation(error)
+                // A registered but temporarily unreadable tree still needs its error row.
+                if let saved = previous[path]?.first { trees.append(saved) }
+            }
+        }
+        // Git can omit registrations when their metadata is unreadable. Only
+        // discard a missing row once its private registration is gone as well.
+        let directories = Set(trees.map(\.gitDir))
+        for tree in known where tree.isLinked && !directories.contains(tree.gitDir) {
+            var info = stat()
+            if lstat(tree.gitDir, &info) == 0 || errno != ENOENT {
+                throw GitOwnershipError.invalidRegistration
+            }
+        }
+        return trees
     }
 
     func scan(_ directory: String, options: ScanOptions, force: Bool) async throws -> ScanResult {

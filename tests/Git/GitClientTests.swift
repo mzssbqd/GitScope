@@ -281,6 +281,85 @@ final class GitClientTests: XCTestCase {
         XCTAssertEqual(state.head, try git("rev-parse", "HEAD"))
     }
 
+    @MainActor
+    func testSidebarGroupsCheckoutsAndTracksGitRegistrations() async throws {
+        try firstCommit()
+        let linked = root.appendingPathComponent("feature").appendingPathComponent(repo.lastPathComponent)
+        try git("worktree", "add", "-qb", "feature", linked.path)
+        let main = try await tree()
+        let feature = try await tree(linked)
+        let store = LocalStore(directory: root.appendingPathComponent("support"))
+        let reader = DesktopReader(home: root, windowOverride: WindowEvidence(running: false, frontmost: false))
+        let model = ScopeModel(store: store, reader: reader, preferences: Preferences(nil), watchEnabled: false)
+        defer { model.stop() }
+        let session = LocalSession(key: SessionKey(profile: "test", id: "1"), cwd: feature.root,
+                                   name: "feature", attachments: [])
+        model.library.record(try await client.snapshot(feature), session: session, selection: [feature])
+        model.library.setProject(ProjectGroup(directory: feature.root, trees: [feature], nested: false))
+        model.showingSidebar = true
+        model.setOverviewVisible(true)
+        await model.repositorySync?.value
+        XCTAssertEqual(model.groups.map(\.name), [main.name])
+        XCTAssertEqual(model.knownTrees, [main, feature])
+        XCTAssertTrue(model.focus.targets.isEmpty)
+        model.focus = Focus(phase: .ready, mode: .last, targets: [main])
+        model.library.setProject(ProjectGroup(directory: main.root, trees: [main], nested: false))
+        XCTAssertEqual(model.groups.count, 1)
+        XCTAssertEqual(model.knownTrees, [main, feature])
+
+        let extra = root.appendingPathComponent("extra")
+        try git("worktree", "add", "-q", "--detach", extra.path)
+        let added = try await tree(extra)
+        model.syncRepositories(onlyChanged: true)
+        await model.repositorySync?.value
+        XCTAssertEqual(Set(model.knownTrees), [main, feature, added])
+        XCTAssertEqual(model.knownTrees.first, main)
+        model.browse(feature)
+        try git("worktree", "remove", linked.path)
+        model.syncRepositories(onlyChanged: true)
+        await model.repositorySync?.value
+        XCTAssertEqual(model.knownTrees, [main, added])
+        XCTAssertNil(model.browsing)
+        XCTAssertNil(model.errors[feature])
+        XCTAssertNil(model.snapshots[feature])
+        XCTAssertEqual(model.library.projects.map(\.directory), [main.root])
+        XCTAssertEqual(model.library.visit(for: session.key)?.selection.trees, [feature])
+        XCTAssertEqual(model.focus.targets, [main])
+
+        // A checkout recreated at the same path must receive a fresh identity.
+        try git("worktree", "add", "-q", linked.path, "feature")
+        let replacement = try await tree(linked)
+        XCTAssertNotEqual(replacement, feature)
+        model.syncRepositories(onlyChanged: true)
+        await model.repositorySync?.value
+        XCTAssertEqual(Set(model.knownTrees), [main, added, replacement])
+        model.showingSidebar = false
+        XCTAssertNil(model.repositorySync)
+    }
+
+    func testSidebarRecoversFromDeletedSeedAndRespectsScopeAndRegistration() async throws {
+        try firstCommit()
+        let old = root.appendingPathComponent("old")
+        let sibling = root.appendingPathComponent("sibling")
+        try git("worktree", "add", "-q", "--detach", old.path)
+        try git("worktree", "add", "-q", "--detach", sibling.path)
+        let main = try await tree()
+        let deleted = try await tree(old)
+        let linked = try await tree(sibling)
+        try git("worktree", "remove", old.path)
+        let resolver = WorkspaceResolver(git: client)
+        let recovered = try await resolver.repositoryTrees([deleted], options: ScanOptions())
+        XCTAssertEqual(recovered, [main, linked])
+        let limited = try await resolver.repositoryTrees([main], options: ScanOptions(allowedRoots: [main.root]))
+        XCTAssertEqual(limited, [main])
+        let linkedOnly = try await resolver.repositoryTrees([linked], options: ScanOptions(allowedRoots: [linked.root]))
+        XCTAssertEqual(linkedOnly, [linked])
+        try git("worktree", "lock", sibling.path)
+        try FileManager.default.moveItem(at: sibling, to: old)
+        let offline = try await resolver.repositoryTrees([main, linked], options: ScanOptions())
+        XCTAssertEqual(offline, [main, linked], "An unavailable locked checkout is still registered")
+    }
+
     func testLinkedLockedPrunableAndMovedWorkingTree() async throws {
         try firstCommit()
         let linked = root.appendingPathComponent("工作树\nwith newline")
