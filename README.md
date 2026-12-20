@@ -13,16 +13,19 @@
 
 ## 从源码构建
 
-安装 Xcode 后，在终端运行以下命令。
+安装 Xcode 后，以下命令会把当前工作树设为本机的更新来源，并将正式版安装到「应用程序」。
 
 ```sh
 git clone https://github.com/mzssbqd/GitScope.git
 cd GitScope
+git config --local gitscope.installRoot "$PWD"
 scripts/build.sh release
-open tmp/build/Build/Products/Release/GitScope.app
+open /Applications/GitScope.app
 ```
 
-也可以直接打开 [GitScope.xcodeproj](GitScope.xcodeproj)，选择 **GitScope → My Mac**，按 ⌘R 运行。默认构建使用本地签名，未经 Apple 公证。
+以后在同一目录运行 `scripts/build.sh` 即可更新。也可用 [GitScope.xcodeproj](GitScope.xcodeproj) 的共享 GitScope 方案构建 Release。新版通过签名检查后替换原应用。如果 GitScope 正在运行，会在后台重新启动。更新保留本机设置。构建使用本地签名，未经 Apple 公证。
+
+Debug 构建、单元测试和其他工作树的构建不会安装。若只想编译，首次构建时跳过 `git config`，或执行 `git config --local --unset gitscope.installRoot` 关闭自动安装。此时 Release 产物位于 `tmp/build/Build/Products/GitScope.noindex/Release/GitScope.app`。
 
 启动后，在 Codex 桌面端打开本地项目会话。要单独查看一个仓库，按 ⌘O 添加目录，点图钉即可固定。手动模式无需运行 Codex。
 
@@ -69,17 +72,17 @@ scripts/build.sh test
 <details>
 <summary>隔离测试、截图与打包</summary>
 
-先构建 Release 版本。验证脚本使用 Python 3 标准库、系统 Git、临时仓库和模拟的 Codex 数据库，在后台检查会话切换与新增提交统计。
+先构建 Release 版本。以下示例使用已安装的应用。验证脚本使用 Python 3 标准库、系统 Git、临时仓库和模拟的 Codex 数据库，在后台检查会话切换与新增提交统计。
 
 ```sh
-scripts/verify-bundle.py tmp/build/Build/Products/Release/GitScope.app \
+scripts/verify-bundle.py /Applications/GitScope.app \
   --idle 20 --switches 20 --background-rounds 10 \
   --capture tmp/validation/views
 ```
 
 `--background-rounds` 取正偶数。省略 `--capture` 可跳过截图。
 
-打包前确认工作区干净，输出目录尚不存在。
+打包前确认工作区干净，输出目录尚不存在。打包目录只保留 ZIP 和校验文件。已开启自动安装时，打包校验通过后也会更新「应用程序」里的 GitScope。
 
 ```sh
 scripts/package.sh outputs/local-check

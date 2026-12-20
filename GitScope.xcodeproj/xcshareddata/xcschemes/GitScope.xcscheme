@@ -6,6 +6,24 @@
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
       runPostActionsOnFailure = "NO">
+      <PostActions>
+         <ExecutionAction
+            ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent
+               title = "Keep a single GitScope launcher"
+               scriptText = "if [ &quot;$ACTION&quot; = build ] &amp;&amp; [ &quot;$GITSCOPE_SCRIPTED&quot; != YES ]; then&#10;  &quot;$SRCROOT/scripts/finish-build.sh&quot; &quot;$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME&quot; &quot;$CONFIGURATION&quot;&#10;fi&#10;">
+               <EnvironmentBuildable>
+                  <BuildableReference
+                     BuildableIdentifier = "primary"
+                     BlueprintIdentifier = "8CF86FD2E453D3780C733151"
+                     BuildableName = "GitScope.app"
+                     BlueprintName = "GitScope"
+                     ReferencedContainer = "container:GitScope.xcodeproj">
+                  </BuildableReference>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PostActions>
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"

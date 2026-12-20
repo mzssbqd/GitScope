@@ -36,7 +36,11 @@ GitScope/
 │   ├── Resources/GitScope.icns   签入工程的原生图标
 │   └── Info.plist                菜单栏应用标志和构建标识
 ├── tests/                XCTest 测试，按模块分组，数据和仓库在运行时临时创建
-├── scripts/              构建、打包、隔离验收与图标源程序
+├── scripts/              构建、安装、打包、隔离验收与图标源程序
+│   ├── build.sh          命令行构建与单元测试
+│   ├── finish-build.sh   命令行和 Xcode 共用的临时应用注销及安装条件检查
+│   ├── install.swift     签名校验、应用替换、后台重启及失败回退
+│   └── package.sh        校验解压副本并输出 ZIP 和校验文件
 ├── docs/                 工程导览和归档设计
 ├── logs/                 可续接的项目开发记录
 ├── tmp/                  本机生成的构建、测试和验证材料，忽略

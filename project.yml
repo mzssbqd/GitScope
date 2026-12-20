@@ -30,6 +30,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: local.gitscope.app
         INFOPLIST_FILE: src/Info.plist
         PRODUCT_NAME: GitScope
+        CONFIGURATION_BUILD_DIR: $(BUILD_DIR)/GitScope.noindex/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)
     dependencies:
       - sdk: libsqlite3.tbd
   GitScopeTests:
@@ -52,6 +53,13 @@ targets:
 schemes:
   GitScope:
     build:
+      postActions:
+        - name: Keep a single GitScope launcher
+          settingsTarget: GitScope
+          script: |
+            if [ "$ACTION" = build ] && [ "$GITSCOPE_SCRIPTED" != YES ]; then
+              "$SRCROOT/scripts/finish-build.sh" "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" "$CONFIGURATION"
+            fi
       targets:
         GitScope: all
         GitScopeTests: [test]
