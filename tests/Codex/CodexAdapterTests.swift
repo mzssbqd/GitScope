@@ -194,6 +194,37 @@ final class CodexAdapterTests: XCTestCase {
         }
     }
 
+    func testProjectSidebarFollowsTheThreadWithinTheSameProject() async throws {
+        let project = "79fa8071-8c75-4ab5-9aea-5c96090a11bf"
+        let row = #"{"sidebarThreadLocationId":"unified-project:\#(project)"}"#
+        try setRoute(#"{"route":"/local/\#(first)","row":\#(row)}"#)
+        let main = try await local()
+        XCTAssertEqual(main.key.id, first)
+        XCTAssertTrue(main.attachments.isEmpty)
+
+        try setRoute(#"{"row":\#(row),"route":"/local/\#(second)"}"#)
+        let linked = try await local()
+        XCTAssertEqual(linked.key.id, second)
+        XCTAssertEqual(linked.attachments, [TreeAttachment(root: "/checked", workspaceRoot: "/project")])
+
+        try setRoute(#"{"route":"/remote/\#(first)","row":\#(row)}"#)
+        guard case .inactive = try await adapter.read(force: false) else { return XCTFail("排除远程会话") }
+    }
+
+    func testProjectSidebarRejectsMalformedOrAmbiguousLocations() async throws {
+        for location in ["unified-project", "unified-project:", "unified-project:other",
+                         "unified-project:\(first.uppercased())", "unified-project:\(first):\(second)",
+                         "unified-project:\(first):", "other:\(first)"] {
+            try setRoute(#"{"route":"/local/\#(first)","row":{"sidebarThreadLocationId":"\#(location)"}}"#)
+            try await expectUncertain()
+        }
+        let field = #""sidebarThreadLocationId":"unified-project:\#(second)""#
+        for row in [#"{\#(field),"host":"remote"}"#, #"{\#(field),\#(field)}"#] {
+            try setRoute(#"{"route":"/local/\#(first)","row":\#(row)}"#)
+            try await expectUncertain()
+        }
+    }
+
     func testCustomSidebarRouteUsesOnlyRouteAndRejectsAmbiguousEnvelopes() async throws {
         let location = "custom:\(second):018f1111-2222-7333-b444-888888888888"
         let row = #"{"sidebarThreadLocationId":"\#(location)"}"#

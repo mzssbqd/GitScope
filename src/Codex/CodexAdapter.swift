@@ -248,12 +248,16 @@ actor CodexAdapter {
               let route = entries.first(where: { $0.key == "$.route" })?.value,
               let location = entries.first(where: { $0.key == "$.row.sidebarThreadLocationId" })?.value
         else { return nil }
-        // Recents uses a shared "chats" location. The route still identifies the thread.
-        if location == "chats" { return route }
+        // Sidebar IDs identify the list. Only the route selects a thread within it.
         let parts = location.components(separatedBy: ":")
-        guard parts.count == 3, parts[0] == "custom",
-              parts.dropFirst().allSatisfy(isCanonicalUUID) else { return nil }
-        return route
+        switch (parts.first, parts.count) {
+        case ("chats", 1):
+            return route
+        case ("unified-project", 2), ("custom", 3):
+            return parts.dropFirst().allSatisfy(isCanonicalUUID) ? route : nil
+        default:
+            return nil
+        }
     }
 
     private static func isLocalPath(_ path: String) -> Bool {

@@ -129,10 +129,12 @@ class Fixture:
                                    (self.ids[thread], payload))
         self.thread_db.commit()
 
-    def select(self, key):
+    def select(self, key, location=None):
         value = "/local/" + self.ids[key] if key in self.ids else key
-        if key == "B":
-            value = {"route": value, "row": {"sidebarThreadLocationId": "custom:%s:%s" % (uuid.uuid4(), uuid.uuid4())}}
+        if key == "B" and location is None:
+            location = "custom:%s:%s" % (uuid.uuid4(), uuid.uuid4())
+        if location is not None:
+            value = {"route": value, "row": {"sidebarThreadLocationId": location}}
         self.route_db.execute("UPDATE settings SET value = ? WHERE scope = ?", (json.dumps(value), OWNER))
         self.route_db.commit()
 
@@ -247,6 +249,22 @@ def measure_idle(client, seconds):
     return dict(seconds=round(duration, 2), cpuPercent=round((after - cpu) * 100 / duration, 3),
                 rssMiB=[round(first, 2), round(last, 2)], git=end["commands"] - start["commands"],
                 timer={k: end[k] for k in ["samples", "maxInterval", "p95Interval", "over50", "over100"]})
+
+
+def sidebar_routes(client, fixture):
+    """Start on A so every sidebar selection must replace the previous target."""
+    fixture.select("A")
+    client.target("Aurora", "main")
+    checked = {}
+    for location in ("chats", f"custom:{uuid.uuid4()}:{uuid.uuid4()}", f"unified-project:{uuid.uuid4()}"):
+        entry = location.split(":", 1)[0]
+        checked[entry] = []
+        for key, tree, branch in [("B", "Atlas-work", "feature/layout"), ("A", "Aurora", "main")]:
+            fixture.select(key, location)
+            info = client.target(tree, branch)
+            assert info["session"] == fixture.ids[key] and not info["pinned"], (entry, key, info)
+            checked[entry].append(dict(session=key, worktree=info["confirmed"][0], branch=info["branches"][0]))
+    return checked
 
 
 def fault_checks(client, fixture):
@@ -832,6 +850,7 @@ def exercise(executable, fixture, options):
         result["mappingChecks"] = checked_samples[0]
         assert result["mockDatabaseToLabelMs"]["p95"] < 2000
         result["faultChecks"] = fault_checks(client, fixture)
+        result["sidebarRoutes"] = sidebar_routes(client, fixture)
         for key in ("E", "F"):
             detached_twins(client, fixture, key, choose=True, capture_to=options.capture)
         for key in ("E", "F", "E"):
