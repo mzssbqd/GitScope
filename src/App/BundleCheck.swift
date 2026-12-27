@@ -146,11 +146,19 @@ final class BundleCheck {
                     output["shown"] = app.popover.isShown
                     output["transparent"] = app.popover.contentViewController?.view.window?.alphaValue == 0
                     output["height"] = app.popover.contentSize.height
-                case "menu-file", "menu-commit", "menu-third", "menu-source":
+                case "menu-file", "menu-commit", "menu-third", "menu-last", "menu-history", "menu-source":
                     guard app.popover.isShown, let tree = model.focus.targets.first,
                           let current = model.focusedSnapshot(tree) else { throw CocoaError(.coderInvalidValue) }
                     if line == "menu-source" {
                         app.menuPanel.showingOrigin.toggle()
+                    } else if line == "menu-history" {
+                        app.menuPanel.toggleHistory(current)
+                    } else if line == "menu-last" {
+                        guard let commit = app.menuPanel.history(for: current)?.rows.last?.commit else {
+                            throw CocoaError(.coderInvalidValue)
+                        }
+                        output["expected"] = commit.shortHash
+                        app.openPreview(tree, item: .commit(commit.hash))
                     } else if line == "menu-file" {
                         let items = current.menuFiles
                         guard items.indices.contains(1) else { throw CocoaError(.coderInvalidValue) }
@@ -161,6 +169,13 @@ final class BundleCheck {
                         output["expected"] = current.commits[index].shortHash
                         app.openPreview(tree, item: .commit(current.commits[index].hash))
                     }
+                case "menu-scroll":
+                    guard app.popover.isShown,
+                          let scroll: NSScrollView = child(of: app.popover.contentViewController?.view,
+                                                           matching: { $0.documentView != nil }),
+                          let document = scroll.documentView else { throw CocoaError(.coderInvalidValue) }
+                    let end = document.isFlipped ? document.bounds.maxY - 1 : 0
+                    output["scrolled"] = document.scrollToVisible(NSRect(x: 0, y: end, width: 1, height: 1))
                 case "menu-candidate", "menu-choose-all", "menu-confirm", "menu-filter", "menu-clear":
                     guard app.popover.isShown, let key = model.focus.session?.key, model.focus.phase == .choice
                     else { throw CocoaError(.coderInvalidValue) }
@@ -289,6 +304,9 @@ final class BundleCheck {
                 if app.popover.isShown {
                     output["panelHeight"] = app.popover.contentSize.height
                     output["panelFitting"] = app.popover.contentViewController?.view.fittingSize.height ?? 0
+                    if let tree = model.focus.targets.first, let current = model.focusedSnapshot(tree) {
+                        output["menuCommits"] = app.menuPanel.history(for: current)?.rows.count ?? current.commits.count
+                    }
                 }
                 output["errors"] = model.errors.count
                 output["events"] = model.diagnostics.events.count

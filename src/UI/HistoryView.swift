@@ -4,7 +4,7 @@ import SwiftUI
 /// rows in place so that a line can never appear to connect unrelated commits.
 @MainActor @Observable
 final class HistoryReader {
-    var rows: [CommitGraphRow] = []
+    var rows: [CommitGraphRow]
     var query = "" {
         didSet { if query != oldValue { find() } }
     }
@@ -28,6 +28,11 @@ final class HistoryReader {
     var finished = false
     var error: String?
     private let pageSize = 60
+
+    init(rows: [CommitGraphRow] = []) {
+        self.rows = rows
+        finished = rows.last?.continuesBeyondPage == false
+    }
 
     func find() {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -151,7 +156,10 @@ struct HistoryView: View {
                 }
             }
         }
-        .task(id: [reader.revision, reader.page]) { await reader.load(snapshot, git: git) }
+        .task(id: [reader.revision, reader.page]) {
+            // A selection from the expanded menu already has the graph up to that commit.
+            if reader.rows.isEmpty || reader.page > 0 { await reader.load(snapshot, git: git) }
+        }
         .onDisappear { reader.clear() }
     }
 
@@ -210,7 +218,7 @@ struct HistoryView: View {
                 }
             }
             .onChange(of: reader.cursor) { _, hash in if let hash { proxy.scrollTo(hash, anchor: .center) } }
-            .onChange(of: reader.selected?.hash) { _, hash in
+            .onChange(of: reader.selected?.hash, initial: true) { _, hash in
                 if let hash { proxy.scrollTo(hash, anchor: .center) }
             }
         }

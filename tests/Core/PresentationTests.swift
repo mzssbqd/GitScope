@@ -211,6 +211,36 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(snapshot([regular]).menuFiles.first?.rawPath, regular.rawPath)
     }
 
+    @MainActor
+    func testMenuHistoryRequiresOlderCommitsAndStaysWithItsCheckout() throws {
+        let panel = MenuPanelState()
+        let tree = Worktree(root: "/repo", gitDir: "/repo/.git", commonDir: "/repo/.git")
+        func snapshot(_ tip: Int, branch: String = "main", worktree: Worktree) -> GitSnapshot {
+            let commits = (0..<tip).reversed().prefix(3).map { index in
+                Commit(hash: String(index), parents: index > 0 ? [String(index - 1)] : [],
+                       author: "Test", date: .now, subject: "Commit \(index)")
+            }
+            return GitSnapshot(tree: worktree, branch: branch, head: commits.first?.hash, upstream: .none,
+                               files: [], stash: 0, commits: commits)
+        }
+        for count in 0...3 {
+            let short = snapshot(count, worktree: tree)
+            panel.toggleHistory(short)
+            XCTAssertNil(panel.history(for: short))
+        }
+        let current = snapshot(4, worktree: tree)
+        panel.toggleHistory(current)
+        let reader = try XCTUnwrap(panel.history(for: current))
+        XCTAssertEqual(reader.rows.map(\.commit), current.commits)
+        XCTAssertTrue(panel.history(for: snapshot(4, worktree: tree)) === reader)
+        XCTAssertNil(panel.history(for: snapshot(5, worktree: tree)))
+        XCTAssertNil(panel.history(for: snapshot(4, branch: "other", worktree: tree)))
+        let linked = Worktree(root: "/other", gitDir: "/repo/.git/worktrees/other", commonDir: tree.commonDir)
+        XCTAssertNil(panel.history(for: snapshot(4, worktree: linked)))
+        panel.reset()
+        XCTAssertNil(panel.history(for: current))
+    }
+
     func testShorteningPreservesDistinctSuffix() {
         let title = "应用服务模块-开发环境-分支甲"
         XCTAssertEqual(title.shortened(to: 7), "应用服…分支甲")

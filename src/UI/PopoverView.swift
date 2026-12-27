@@ -27,9 +27,27 @@ struct WindowActions {
 final class MenuPanelState {
     var showingOrigin = false
     let selection = CandidateSelection()
+    private var expanded: (tree: Worktree, branch: String?, reader: HistoryReader)?
+
+    func history(for snapshot: GitSnapshot) -> HistoryReader? {
+        guard let expanded, expanded.tree == snapshot.tree, expanded.branch == snapshot.branch,
+              expanded.reader.rows.first?.id == snapshot.head else { return nil }
+        return expanded.reader
+    }
+
+    func toggleHistory(_ snapshot: GitSnapshot) {
+        if history(for: snapshot) != nil {
+            expanded = nil
+            return
+        }
+        let rows = CommitGraph.rows(for: snapshot.commits)
+        guard rows.last?.continuesBeyondPage == true else { return }
+        expanded = (snapshot.tree, snapshot.branch, HistoryReader(rows: rows))
+    }
 
     func reset() {
         showingOrigin = false
+        expanded = nil
         selection.reset()
     }
 }
@@ -80,7 +98,7 @@ struct PopoverView: View {
         }
         .frame(width: 416).background(Ink.paper)
         .foregroundStyle(Ink.main).tint(Ink.accent).fixedSize(horizontal: false, vertical: true)
-        .onChange(of: single) { panel.showingOrigin = false }
+        .onChange(of: single) { panel.reset() }
         .onChange(of: model.focus.session?.key) { panel.reset() }
         .onExitCommand {
             if panel.showingOrigin { panel.showingOrigin = false }
@@ -215,7 +233,8 @@ struct PopoverView: View {
                 MenuChanges(snapshot: snapshot, actions: actions)
                 Hairline().padding(.horizontal, 17)
             }
-            RecentCommits(snapshot: snapshot, summary: model.summaries[tree], actions: actions)
+            RecentCommits(snapshot: snapshot, summary: model.summaries[tree], actions: actions,
+                          panel: panel, git: model.git)
         } else { progress("正在读取 Git 状态…") }
     }
 
@@ -439,10 +458,14 @@ private struct RecentCommits: View {
     let snapshot: GitSnapshot
     let summary: VisitSummary?
     let actions: WindowActions
+    let panel: MenuPanelState
+    let git: GitClient
+    private let visibleRows = 5
+    private let rowHeight: CGFloat = 60
 
     var body: some View {
-        let rows = CommitGraph.rows(for: snapshot.commits)
-        let columns = HistoryColumns(width: 382, lanes: rows.first?.batchWidth ?? 1, size: .normal)
+        let reader = panel.history(for: snapshot)
+        let rows = reader?.rows ?? CommitGraph.rows(for: snapshot.commits)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Text("最近提交").font(.system(size: 15, weight: .semibold)).fixedSize()
@@ -453,7 +476,54 @@ private struct RecentCommits: View {
                 Spacer(minLength: 0)
                 MenuLink(title: "提交图") { actions.overview(snapshot.tree, .history) }
             }.padding(.horizontal, 8).padding(.bottom, 4)
-            if rows.isEmpty { Text("尚无提交").foregroundStyle(Ink.muted).padding(.horizontal, 8) }
+            if rows.isEmpty {
+                Text("尚无提交").foregroundStyle(Ink.muted).padding(.horizontal, 8)
+            } else if let reader, rows.count > visibleRows {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        commitRows(rows, reader: reader)
+                    }
+                }
+                .frame(height: CGFloat(visibleRows) * rowHeight)
+                .scrollIndicatorsFlash(onAppear: true)
+            } else {
+                commitRows(rows)
+            }
+            if let reader {
+                ZStack(alignment: .leading) {
+                    disclosure(expanded: true).frame(maxWidth: .infinity)
+                    if let message = reader.error {
+                        Button("读取失败，重试") { reader.page += 1 }.help(message)
+                    } else if reader.fetching {
+                        ProgressView().controlSize(.small)
+                    } else if rows.count > visibleRows {
+                        Label("已载入 \(rows.count) 条", systemImage: "arrow.up.arrow.down").monospacedDigit()
+                    }
+                }
+                .font(.system(size: 12.5)).foregroundStyle(Ink.muted).padding(.horizontal, 8)
+                .padding(.top, 4)
+                .task(id: reader.page) {
+                    if !reader.finished { await reader.load(snapshot, git: git) }
+                }
+            } else if rows.last?.continuesBeyondPage == true {
+                disclosure(expanded: false).frame(maxWidth: .infinity)
+            }
+        }.padding(.horizontal, 9).padding(.top, 11).padding(.bottom, 12)
+    }
+
+    private func disclosure(expanded: Bool) -> some View {
+        Button { panel.toggleHistory(snapshot) } label: {
+            HStack(spacing: 5) {
+                Text(expanded ? "收起" : "展开更多")
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold))
+            }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(Ink.accent)
+                .frame(height: 25).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func commitRows(_ rows: [CommitGraphRow], reader: HistoryReader? = nil) -> some View {
+        let columns = HistoryColumns(width: 382, lanes: rows.first?.batchWidth ?? 1, size: .normal)
+        return Group {
             ForEach(rows) { row in
                 let item = row.commit
                 HStack(spacing: 5) {
@@ -474,9 +544,14 @@ private struct RecentCommits: View {
                     }.buttonStyle(MenuRowStyle())
                         .help(item.subject + "\n" + item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))
                     HashButton(commit: item, pointSize: 12.5).fixedSize().frame(minWidth: 69).padding(.trailing, 8)
-                }
+                }.frame(height: reader == nil ? nil : rowHeight)
+                    .onAppear {
+                        guard let reader, row.continuesBeyondPage, !reader.finished,
+                              !reader.fetching, reader.error == nil else { return }
+                        reader.page += 1
+                    }
             }
-        }.padding(.horizontal, 9).padding(.top, 11).padding(.bottom, 12)
+        }
     }
 
     private func tone(_ summary: VisitSummary) -> Color {

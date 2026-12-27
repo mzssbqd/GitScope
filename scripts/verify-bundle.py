@@ -87,6 +87,8 @@ class Fixture:
         git(self.a, "commit", "-qm", "优化日历视图在不同工作树间切换时的刷新体验", "-m", "仅更新当前选中的工作树。\n保留其他项目未读的提交。")
         git(self.a, "tag", "v1.2-preview")
         git(self.a, "switch", "-q", "main")
+        self.calendar = root / "Calendar"
+        git(self.a, "worktree", "add", "-q", str(self.calendar), "topic/日历")
         (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 20\n")
         git(self.a, "add", "Timeline.swift")
         (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 42\n")
@@ -109,7 +111,7 @@ class Fixture:
         self.thread_db.execute("CREATE TABLE thread_attachments(thread_id TEXT, attachment_type TEXT, payload TEXT)")
         self.ids = {}
         for key, repo in [("A", self.a), ("B", self.b), ("C", self.parent), ("D", self.parent),
-                          ("E", self.main), ("F", self.main), ("L", self.large)]:
+                          ("E", self.main), ("F", self.main), ("L", self.large), ("H", self.calendar)]:
             thread = str(uuid.uuid4())
             self.ids[key] = thread
             self.thread_db.execute("INSERT INTO threads VALUES (?, ?, ?, 0)", (thread, str(repo), "改进时间轴的本地刷新"))
@@ -577,7 +579,7 @@ def concurrent_sessions(client, fixture, destination):
 
 def exercise(executable, fixture, options):
     result = {}
-    roots = (fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large, *fixture.clones.values())
+    roots = (fixture.a, fixture.main, fixture.b, fixture.parent, fixture.large, fixture.calendar, *fixture.clones.values())
     start_hash = digest(*roots)
     client = Client(executable, fixture)
     try:
@@ -606,6 +608,11 @@ def exercise(executable, fixture, options):
         client.query("menu-source")
         client.wait(lambda r: r.get("panelHeight") == shown["height"])
         result["originHeight"] = origin["panelHeight"]
+        assert client.query()["menuCommits"] == 3
+        client.query("menu-history")
+        client.wait(lambda r: r["menuCommits"] == 4 and r["panelHeight"] > shown["height"])
+        client.query("menu-history")
+        client.wait(lambda r: r["menuCommits"] == 3 and r["panelHeight"] == shown["height"])
         fixture.select("/settings")
         inactive = client.wait(lambda r: r["phase"] == "inactive" and r.get("panelHeight", 9999) < shown["height"])
         fixture.select("C")
@@ -720,6 +727,27 @@ def exercise(executable, fixture, options):
                 assert len(set(chosen_commits)) == 2
                 result["menuCommits"] = len(chosen_commits)
                 capture(client, options.capture, "menu-commit")
+                fixture.select("H")
+                client.target("Calendar", "topic/日历")
+                shown = client.query("show-popover")
+                assert shown["menuCommits"] == 3 and shown["transparent"]
+                client.query("menu-history")
+                expanded = client.wait(lambda r: r["menuCommits"] == 63 and r["panelHeight"] > shown["height"]
+                                       and r["panelHeight"] == r["panelFitting"])
+                capture(client, options.capture, "menu-expanded")
+                for count in (123, 128):
+                    assert client.query("menu-scroll")["scrolled"]
+                    client.wait(lambda r: r["menuCommits"] == count and r["panelHeight"] == expanded["panelHeight"])
+                client.query("menu-scroll")
+                expected = client.query("menu-last")["expected"]
+                client.wait(lambda r: r.get("historySelected") == expected and r.get("historyFiles") == 2
+                            and r.get("commits") == 128 and "panelHeight" not in r)
+                client.query("hide-popover")
+                assert client.query("show-popover")["menuCommits"] == 3
+                client.query("hide-popover")
+                result["menuHistory"] = 128
+                fixture.select("A")
+                client.target("Aurora", "main")
         for command in ["scan-settings", "binding-settings", "diagnostics", "dark", "light", "settings"]:
             client.query(command)
             time.sleep(.18)

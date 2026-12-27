@@ -417,11 +417,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             browser.selectedFile = path
             browser.compactDetail = false
         case .commit(let hash):
-            guard let commit = snapshot.commits.first(where: { $0.hash == hash }) else { return }
+            let rows = menuPanel.history(for: snapshot)?.rows ?? []
+            guard let commit = snapshot.commits.first(where: { $0.hash == hash })
+                    ?? rows.first(where: { $0.id == hash })?.commit else { return }
             openOverview(tree, page: .history)
             // Isolate the new inspector from a search or a disappearing history
             // view still owned by the previous checkout.
-            let reader = HistoryReader()
+            let reader = HistoryReader(rows: rows)
             reader.select(commit)
             browser.history = reader
         }
