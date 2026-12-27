@@ -171,6 +171,29 @@ final class CodexAdapterTests: XCTestCase {
         try await expectUncertain()
     }
 
+    func testRecentsFollowsLocalRouteAcrossSidebarSwitches() async throws {
+        let row = #"{"sidebarThreadLocationId":"chats"}"#
+        let initial = try await local()
+        try setRoute(#"{"route":"/local/\#(second)","row":\#(row)}"#)
+        let recent = try await local()
+        XCTAssertEqual(recent.key.id, second)
+        XCTAssertEqual(recent.attachments, [TreeAttachment(root: "/checked", workspaceRoot: "/project")])
+        try setRoute(#"{"row":\#(row),"route":"/local/\#(first)"}"#)
+        let returned = try await local()
+        XCTAssertEqual(returned, initial)
+
+        try setRoute(#"{"route":"/remote/\#(first)","row":\#(row)}"#)
+        guard case .inactive = try await adapter.read(force: false) else { return XCTFail("排除远程会话") }
+        for invalid in [
+            #"{"route":"/local/\#(first)","row":{"sidebarThreadLocationId":"chats:other"}}"#,
+            #"{"route":"/local/\#(first)","row":{"sidebarThreadLocationId":"chats","host":"remote"}}"#,
+            #"{"route":"/local/\#(first)","route":"/local/\#(second)","row":\#(row)}"#
+        ] {
+            try setRoute(invalid)
+            try await expectUncertain()
+        }
+    }
+
     func testCustomSidebarRouteUsesOnlyRouteAndRejectsAmbiguousEnvelopes() async throws {
         let location = "custom:\(second):018f1111-2222-7333-b444-888888888888"
         let row = #"{"sidebarThreadLocationId":"\#(location)"}"#

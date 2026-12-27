@@ -248,6 +248,8 @@ actor CodexAdapter {
               let route = entries.first(where: { $0.key == "$.route" })?.value,
               let location = entries.first(where: { $0.key == "$.row.sidebarThreadLocationId" })?.value
         else { return nil }
+        // Recents uses a shared "chats" location. The route still identifies the thread.
+        if location == "chats" { return route }
         let parts = location.components(separatedBy: ":")
         guard parts.count == 3, parts[0] == "custom",
               parts.dropFirst().allSatisfy(isCanonicalUUID) else { return nil }
