@@ -50,13 +50,35 @@ struct SessionIndex {
     private static let sessionLimit = 128
     private static let eventLimit = 4_096
 
-    mutating func read(home: URL, threads: MetadataDatabase, anchor: LocalSession,
+    /// Only a previously verified profile and one unambiguous account can
+    /// support a history query while the desktop has no local thread selected.
+    static func observedOwner(_ db: MetadataDatabase, profile: String, keys: [SessionKey]) throws -> SessionKey {
+        let ids = keys.filter { $0.profile == profile && UUID(uuidString: $0.id)?.uuidString.lowercased() == $0.id }
+            .map(\.id)
+        guard !ids.isEmpty else { throw CodexReadError.unavailable }
+        try db.validate(table: "threads", columns: ["creator_account_id", "creator_user_id"])
+        let known = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        let matches = try db.rows("""
+            SELECT id FROM threads
+            WHERE archived=0 AND id IN (SELECT value FROM json_each(?))
+              AND creator_account_id <> '' AND creator_user_id <> ''
+              AND (SELECT count(*) FROM (
+                  SELECT DISTINCT creator_account_id, creator_user_id FROM threads
+                  WHERE creator_account_id <> '' AND creator_user_id <> '' LIMIT 2
+              ))=1
+            LIMIT 1
+            """, [known]) { try MetadataDatabase.text($0, 0) }
+        guard let id = matches.first else { throw CodexReadError.unavailable }
+        return SessionKey(profile: profile, id: id)
+    }
+
+    mutating func read(home: URL, threads: MetadataDatabase, owner: SessionKey,
                        checkouts: [ActivityCheckout], bindings: [SessionBinding],
                        exclusions: [String], now: Date) throws -> SessionActivity {
         guard !checkouts.isEmpty else { return SessionActivity() }
         let paths = ActivityPaths(checkouts: checkouts, exclusions: exclusions)
         var result = SessionActivity()
-        let candidates = try candidates(threads, owner: anchor.key, paths: paths,
+        let candidates = try candidates(threads, owner: owner, paths: paths,
                                         bindings: bindings, limited: &result.limited)
         guard !candidates.isEmpty else {
             cache = [:]

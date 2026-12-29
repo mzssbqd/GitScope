@@ -45,6 +45,7 @@ actor CodexAdapter {
         let versions: Versions
         let signal: DesktopSignal
         let uniqueName: Bool?
+        let historyProfile: String?
     }
 
     init(home: URL) {
@@ -91,19 +92,25 @@ actor CodexAdapter {
         return SessionObservation(signal: reading.signal, verified: true, reason: "本地路由与唯一窗口标题一致")
     }
 
-    /// An independent reader uses the local route only as an account anchor.
-    /// The browsed repository may be different from the one that has focus.
+    /// Browsing history is independent of focus. A previously observed account can
+    /// authorize a history lookup, but it can never select a foreground session.
     func sessions(in checkouts: [ActivityCheckout], bindings: [SessionBinding],
-                  exclusions: [String], now: Date = Date()) throws -> SessionActivity {
+                  exclusions: [String], visits: [SessionKey] = [], now: Date = Date()) throws -> SessionActivity {
         for _ in 0..<3 {
             try Task.checkCancellation()
-            guard case .local(let anchor) = try read(force: true), let pair = connections, let cache else {
-                throw CodexReadError.unavailable
-            }
-            let result = try index.read(home: home, threads: pair.threads, anchor: anchor,
+            let reading = try readMetadata(force: true, checkName: false)
+            guard let pair = connections else { throw CodexReadError.unavailable }
+            let owner: SessionKey
+            if case .local(let anchor) = reading.signal {
+                owner = anchor.key
+            } else if let profile = reading.historyProfile {
+                owner = try SessionIndex.observedOwner(pair.threads, profile: profile,
+                                                       keys: visits + bindings.map(\.key))
+            } else { throw CodexReadError.unavailable }
+            let result = try index.read(home: home, threads: pair.threads, owner: owner,
                                         checkouts: checkouts, bindings: bindings, exclusions: exclusions, now: now)
             try Task.checkCancellation()
-            guard try pair.versions() == cache.versions,
+            guard try pair.versions() == reading.versions,
                   try DatabaseIdentity(url: pair.threadURL) == pair.threads.identity,
                   try DatabaseIdentity(url: home.appendingPathComponent(".codex-global-state.sqlite")) == pair.global.identity
             else { continue }
@@ -136,7 +143,8 @@ actor CodexAdapter {
                 if !force, let cache, cache.versions == versions, !checkName || cache.uniqueName != nil {
                     return cache
                 }
-                let signal = try resolve(pair)
+                var historyProfile: String?
+                let signal = try resolve(pair, historyProfile: &historyProfile)
                 var unique: Bool?
                 if checkName {
                     if case .local(let session) = signal, let name = session.name, !name.isEmpty {
@@ -150,7 +158,8 @@ actor CodexAdapter {
                 }
                 // Route and thread live in different databases. Do not publish across a concurrent write.
                 guard try pair.versions() == versions else { continue }
-                let reading = Reading(versions: versions, signal: signal, uniqueName: unique)
+                let reading = Reading(versions: versions, signal: signal, uniqueName: unique,
+                                      historyProfile: historyProfile)
                 cache = reading
                 return reading
             }
@@ -202,7 +211,7 @@ actor CodexAdapter {
         return pair
     }
 
-    private func resolve(_ pair: Connections) throws -> DesktopSignal {
+    private func resolve(_ pair: Connections, historyProfile: inout String?) throws -> DesktopSignal {
         let owners = try pair.global.rows("""
             SELECT DISTINCT scope FROM settings WHERE scope GLOB 'electron-owner-atom*' LIMIT 2
             """) { try MetadataDatabase.text($0, 0) }
@@ -213,9 +222,12 @@ actor CodexAdapter {
         guard owner.hasPrefix(prefix), token.count == 64,
               token.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { return .uncertain("无法验证 Codex 桌面账户标识。") }
+        let digest = SHA256.hash(data: Data((home.path + "\0" + owner).utf8))
+        let profile = digest.map { String(format: "%02x", $0) }.joined()
         let routes = try pair.global.rows("""
             SELECT value FROM settings WHERE scope=? AND key=? LIMIT 2
             """, [owner, "desktop-last-route-v1"]) { try MetadataDatabase.text($0, 0) }
+        if routes.isEmpty { historyProfile = profile }
         guard routes.count == 1, let raw = routes.first,
               let route = try Self.route(from: raw, in: pair.global) else {
             return .uncertain("未取得唯一有效的 Codex 本地路由。")
@@ -223,6 +235,7 @@ actor CodexAdapter {
         guard route.hasPrefix("/local/") else {
             if ["/", "/new", "/chat", "/settings"].contains(route)
                 || ["/settings/", "/remote/", "/chat/"].contains(where: route.hasPrefix) {
+                historyProfile = profile
                 return .inactive("当前页面没有可跟随的本地项目。")
             }
             return .uncertain("不支持当前页面的路由，请手动确认工作树。")
@@ -243,8 +256,6 @@ actor CodexAdapter {
             return .uncertain("找不到唯一的未归档本地会话，等待客户端更新。")
         }
         let attachments = try Self.attachments(in: pair.threads, id: id)
-        let digest = SHA256.hash(data: Data((home.path + "\0" + owner).utf8))
-        let profile = digest.map { String(format: "%02x", $0) }.joined()
         return .local(LocalSession(key: SessionKey(profile: profile, id: id),
                                    cwd: cwd, name: name, attachments: attachments))
     }

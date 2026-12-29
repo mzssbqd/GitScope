@@ -661,10 +661,23 @@ def session_index(client, fixture, history, other, destination):
                           and r["activitySessions"] == 3, timeout=15)
     assert any(set(branches) == {"main", "topic/日历"} for branches in updated["activityBranches"]), updated
     assert all("feature/follow-up" not in branches for branches in updated["activityBranches"]), updated
+    client.query("manual-inspection")
+    fixture.select("/settings")
+    client.wait(lambda r: r.get("phase") == "inactive" and r["manual"] and r["browsing"] == "Aurora"
+                and not r["activityBusy"] and r["activitySessions"] == 3 and not r["targets"])
+    fixture.route_db.execute("UPDATE settings SET key='unrelated' WHERE scope=?", (OWNER,))
+    fixture.route_db.commit()
+    # A new record proves the history reader refreshed without a selected route.
+    db.execute("INSERT INTO threads(id,cwd,name,archived,updated_at) VALUES(?,?,?,0,?)",
+               (str(uuid.uuid4()), str(fixture.a), "补充本机测试", int(time.time())))
+    db.commit()
+    client.wait(lambda r: r.get("phase") == "unavailable" and r["manual"] and r["browsing"] == "Aurora"
+                and not r["activityBusy"] and r["activitySessions"] == 4 and not r["targets"], timeout=15)
     client.query("close")
     assert client.query("memory")["activityRetained"] == 0
     return dict(sessions=loaded["activitySessions"], worktrees=loaded["activityCheckouts"],
-                fileLinks=True, search=True, filters=True, siblingSwitch=True, releasedOnClose=True)
+                fileLinks=True, search=True, filters=True, siblingSwitch=True,
+                historyWithoutFocus=True, releasedOnClose=True)
 
 
 def exercise(executable, fixture, options):

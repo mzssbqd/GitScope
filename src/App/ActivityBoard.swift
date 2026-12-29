@@ -150,7 +150,8 @@ final class ActivityBoard {
                 }
                 guard let reader else { throw CodexReadError.unavailable }
                 let result = try await reader.sessions(in: checkouts, bindings: request.bindings,
-                                                      exclusions: request.options.excludedNames)
+                                                       exclusions: request.options.excludedNames,
+                                                       visits: model.library.visits.map(\.selection.key))
                 let latest = await model.resolver.activityStamps(checkouts.map(\.tree))
                 try Task.checkCancellation()
                 guard token == generation else { return }

@@ -600,9 +600,9 @@ extension CodexAdapterTests {
     }
 
     private func activity(_ checkouts: [ActivityCheckout], bindings: [SessionBinding] = [],
-                          exclusions: [String] = []) async throws -> SessionActivity {
+                          exclusions: [String] = [], visits: [SessionKey] = []) async throws -> SessionActivity {
         try await adapter.sessions(in: checkouts, bindings: bindings, exclusions: exclusions,
-                                   now: Date(timeIntervalSince1970: Double(Self.clock)))
+                                   visits: visits, now: Date(timeIntervalSince1970: Double(Self.clock)))
     }
 
     private func addItem(_ db: FixtureStore, thread: String, order: Int, age: Int64 = 1,
@@ -794,5 +794,47 @@ extension CodexAdapterTests {
             """)
         let result = try await activity([main])
         XCTAssertEqual(result.matches(main.target).first?.link.files.map(\.path), ["new", "original", "second"])
+    }
+
+    func testHistorySurvivesMissingRouteWithoutSelectingAForegroundThread() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        let key = try await local().key
+        try addItem(history, thread: second, order: 1, path: main.tree.root + "/file")
+        try setRoute(#""/settings""#)
+        let settings = try await activity([main], visits: [key])
+        XCTAssertEqual(settings.sessions.count, 2)
+        guard case .inactive = try await adapter.read(force: false) else { return XCTFail("Unexpected focus") }
+        try global.execute("UPDATE settings SET key='unrelated' WHERE scope='\(owner)'")
+        let missing = try await activity([main], visits: [key])
+        XCTAssertEqual(missing.matches(main.target).first?.link.files.map(\.path), ["file"])
+        guard case .uncertain = try await adapter.read(force: false) else { return XCTFail("Unexpected focus") }
+    }
+
+    func testHistoryFallbackRejectsMixedOwnersInvalidRoutesAndUnverifiedVisits() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        let key = try await local().key
+        func expectUnavailable(_ visit: SessionKey, line: UInt = #line) async throws {
+            do {
+                _ = try await activity([main], visits: [visit])
+                XCTFail("Unverified account must not expose history", line: line)
+            } catch { XCTAssertEqual(error as? CodexReadError, .unavailable, line: line) }
+        }
+        try setRoute(#""/new""#)
+        try await expectUnavailable(SessionKey(profile: "another", id: key.id))
+        try await expectUnavailable(SessionKey(profile: key.profile, id: UUID().uuidString.lowercased()))
+        try threads.execute("UPDATE threads SET creator_account_id='foreign' WHERE id='\(second)'")
+        try await expectUnavailable(key)
+        try threads.execute("UPDATE threads SET creator_account_id='account' WHERE id='\(second)'")
+        try threads.execute("UPDATE threads SET archived=1 WHERE id='\(first)'")
+        try await expectUnavailable(key)
+        try threads.execute("UPDATE threads SET archived=0 WHERE id='\(first)'")
+        try setRoute(#""/local/not-a-uuid""#)
+        try await expectUnavailable(key)
+        try setRoute(#""/settings""#)
+        let foreign = "electron-owner-atoms:" + String(repeating: "b", count: 64)
+        try global.execute("INSERT INTO settings VALUES('\(foreign)','unrelated','null')")
+        try await expectUnavailable(key)
     }
 }
