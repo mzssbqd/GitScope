@@ -12,14 +12,19 @@ GitScope/
 │   │   ├── AppDelegate.swift     菜单栏、弹窗、窗口、唤醒与生命周期
 │   │   ├── ScopeModel.swift      前台信号、选择序号、解析、固定与恢复
 │   │   ├── ScopeRefresh.swift    缓存消费、监听、历史比较和界面更新
+│   │   ├── ActivityBoard.swift   当前仓库的工作树、会话刷新、筛选和选中状态
 │   │   ├── LibraryActions.swift  手动绑定、项目组和扫描范围管理
 │   │   ├── Diagnostics.swift     本机自检及显式登录项操作
 │   │   └── BundleCheck.swift     解压成品的非激活隔离验收入口
-│   ├── Core/Models.swift         会话、工作树、绑定、状态、提交和解析结果
+│   ├── Core/
+│   │   ├── Models.swift          会话、工作树、绑定、状态、提交和解析结果
+│   │   └── SessionActivity.swift  会话与分支、文件的关联及查询顺序
 │   ├── Codex/                    只读 SQLite 适配器、所有者范围及窗口证据
+│   │   ├── SessionIndex.swift    按账户、工作树与时间汇总文件编辑和命令活动
 │   │   └── WorktreeActivity.swift 按任务状态、近期事件及实际工作树核对并行会话
 │   ├── Workspace/                工作树归属、移交判断及有界目录扫描
 │   ├── Git/                      系统 Git 进程、输出解析与只读查询
+│   │   └── BranchTimeline.swift  从各工作树的 HEAD 引用日志还原分支切换
 │   ├── Refresh/                  会话采样、刷新调度、FSEvents 及离开摘要
 │   ├── Storage/                  版本化本机记录及偏好
 │   ├── History/                  提交父子关系、分支线布局与绘制
@@ -27,8 +32,11 @@ GitScope/
 │   │   ├── Style.swift           深浅色、对比色、仓库图标和控件
 │   │   ├── Presentation.swift    状态栏文案、路径与数量展示
 │   │   ├── OverviewView.swift    主导航、仓库列表、查看目标和会话选择
+│   │   ├── WorktreesView.swift   工作树卡片、分支会话预览和历史记录
+│   │   ├── SessionActivityView.swift 会话筛选、跨分支详情与文件跳转
+│   │   ├── ActivityComponents.swift 活动图、编辑标记和读取提示
 │   │   ├── PopoverView.swift     会话依据、文件预览、提交小图和候选选择
-│   │   ├── HistoryView.swift     提交范围、分页、搜索、详情与工作树
+│   │   ├── HistoryView.swift     提交范围、分页、搜索与详情
 │   │   ├── ChangeTable.swift     原生文件列表与行复用
 │   │   ├── FileChangesView.swift 文件筛选、差异切换和文本预览
 │   │   ├── PatchLayout.swift     有界解析差异块、新旧行号及增删数
@@ -54,7 +62,8 @@ GitScope/
 3. `WorkspaceResolver` 根据会话、手选绑定、路径证据和 Git 身份输出选择、待选列表或错误。主工作树和独立工作树按根目录、专用与公共 Git 目录及文件系统身份区分。历史观察不能代替显式绑定。
 4. `RefreshCoordinator` 合并工作树读取，限制并发并优先处理当前选择。`GitProcess` 统一约束所有 Git 子进程。`RequestLedger` 在返回主线程时再次匹配选择序号、目标和请求号。文件事件在后台按路径合并，共用引用的工作树一起失效。
 5. `PopoverView` 只使用当前选择已核验的快照。点击改动路径或提交标题时，`AppDelegate.openPreview` 按工作树、原始路径字节或完整哈希再次核对目标。`OverviewView` 的 `BrowserState` 自动跟随单个已确认目标，手动浏览其他仓库时保持查看位置。收起仓库列表后，`ScopeRefresh` 不再刷新整个项目列表。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryReader` 固定当前 HEAD 或一组本地分支起点，每次读取 60 条提交。搜索保留图的父子连线，提交详情按需加载。
-6. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
+6. 主窗口展示仓库详情时，`ActivityBoard` 使用独立的 `CodexAdapter`，每五秒核对本地会话和工作树变化。`SessionIndex` 按路径确定工作树，`BranchTimeline` 将活动时间与该工作树的 HEAD 引用日志匹配。文件回查同时比对工作树、分支和原始路径字节，按该文件的最近编辑时间排序。切换仓库或关窗时取消读取并清空关联。
+7. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
 
 ## 隔离验收选项
 

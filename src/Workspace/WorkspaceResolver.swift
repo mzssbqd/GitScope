@@ -78,9 +78,23 @@ actor WorkspaceResolver {
         DirectoryStamp(tree.commonDir + "/worktrees")
     }
 
+    /// A sibling can switch branches without changing the browsed checkout or its HEAD hash.
+    func activityStamps(_ trees: [Worktree]) -> [DirectoryStamp?] {
+        guard let first = trees.first else { return [] }
+        return [registrationStamp(first)] + trees.flatMap {
+            [DirectoryStamp($0.gitDir + "/HEAD"), DirectoryStamp($0.gitDir + "/logs/HEAD"),
+             DirectoryStamp($0.root + "/.git")]
+        }
+    }
+
     /// Sidebar discovery is independent of the session's selection and bindings.
     func repositoryTrees(_ known: [Worktree], options: ScanOptions) async throws -> [Worktree] {
-        guard let first = known.first else { return [] }
+        try await repositoryInventory(known, options: options).trees
+    }
+
+    func repositoryInventory(_ known: [Worktree], options: ScanOptions) async throws
+        -> (trees: [Worktree], listings: [TreeListing]) {
+        guard let first = known.first else { return ([], []) }
         let scope = WorkspaceScope(options)
         var anchor = first
         // A saved linked checkout may already have been removed. Only use the
@@ -129,7 +143,7 @@ actor WorkspaceResolver {
                 throw GitOwnershipError.invalidRegistration
             }
         }
-        return trees
+        return (trees, rows)
     }
 
     func scan(_ directory: String, options: ScanOptions, force: Bool) async throws -> ScanResult {

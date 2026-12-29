@@ -50,6 +50,11 @@ struct FileChangesView: View {
     @State private var filtered: [FileChange] = []
     @State private var completed: FileQuery?
 
+    private var editedPaths: Set<Data> {
+        let target = ActivityTarget(tree: snapshot.tree, branch: ActivityBranch(snapshot.branch))
+        return Set(browser.board.activity.matches(target).flatMap { $0.link.files.map(\.id) })
+    }
+
     private var query: FileQuery { FileQuery(date: snapshot.readAt, term: browser.fileQuery) }
     private var items: [FileChange] {
         if query.term.isEmpty { return snapshot.files }
@@ -80,8 +85,8 @@ struct FileChangesView: View {
                     } else {
                         HStack(spacing: 0) {
                             files(compact: false)
-                                .frame(width: min(300, max(228, proxy.size.width * 0.25)))
-                                .background(Ink.sidebar)
+                                .frame(width: min(300, max(228, proxy.size.width * 0.265)))
+                                .background(Ink.canvas)
                             Hairline(vertical: true)
                             diff.frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -140,7 +145,7 @@ struct FileChangesView: View {
                 } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
             } else {
                 ChangeTable(files: items, date: snapshot.readAt, term: query.term,
-                            selection: browser.selectedFile, compact: compact) { change in
+                            selection: browser.selectedFile, edited: editedPaths, compact: compact) { change in
                     browser.selectedFile = change.id
                     browser.compactDetail = compact
                 }.padding(.bottom, 6)
@@ -248,6 +253,7 @@ private struct DiffPane: View {
                 }
             }.padding(.horizontal, 16).frame(height: 52)
             Hairline()
+            sessionHistory
             switch content {
             case nil:
                 ProgressView("正在读取差异…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -276,6 +282,28 @@ private struct DiffPane: View {
                 do { try await Task.sleep(for: .seconds(1.35)) } catch { return }
                 copied = false
             }
+        }
+    }
+
+    @ViewBuilder private var sessionHistory: some View {
+        let target = ActivityTarget(tree: snapshot.tree, branch: ActivityBranch(snapshot.branch))
+        let matches = browser.board.activity.matches(target, file: change.id)
+        if let first = matches.first {
+            Button {
+                browser.showFileHistory(change.id, snapshot: snapshot)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                    Text("AI 编辑记录").fixedSize()
+                    Metric(value: matches.count, tone: Ink.violet)
+                    Text(first.session.name.singleLine).foregroundStyle(Ink.main).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if wide { ActivityTime(date: first.date) }
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                }.font(Ink.caption).foregroundStyle(Ink.violet)
+                    .padding(.horizontal, 16).frame(height: 36).background(Ink.violet.opacity(0.055))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).help("查看这个分支上编辑过该文件的会话，包含已提交的编辑")
         }
     }
 

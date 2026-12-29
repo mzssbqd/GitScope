@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let loginLaunch = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
             == OSType(keyAELaunchedAsLogInItem)
         if !loginLaunch && !CommandLine.arguments.contains("--background") {
-            openOverview(nil, page: .changes)
+            openOverview(nil, page: .worktrees)
         }
         if CommandLine.arguments.contains("--report-presence") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.reportPresence() }
@@ -433,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         releaseOverview?.cancel()
         popover.performClose(nil)
         browser.page = page
+        if page == .sessions { browser.board.show() }
         if let target {
             if let width = overviewWindow?.contentView?.bounds.width, width < BrowserState.sidebarSplitWidth {
                 model.showingSidebar = false
@@ -517,6 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if window === overviewWindow {
             model.setOverviewVisible(false)
             browser.history.clear()
+            browser.board.clear()
             browser.sessionPanel = false
             releaseOverview?.cancel()
             releaseOverview = afterClose { [weak self] in

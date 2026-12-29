@@ -95,6 +95,30 @@ final class BundleCheck {
                     model.preferences.readingSize = .normal
                     testDefaults.removeObject(forKey: "readingSize")
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
+                case "sessions": app.openOverview(model.focus.targets.first, page: .sessions)
+                case "session-branch":
+                    guard let checkout = app.browser.board.checkouts.first(where: { $0.tree == model.browsing })
+                    else { throw CocoaError(.coderInvalidValue) }
+                    app.browser.board.show(on: checkout.target)
+                    app.browser.page = .sessions
+                case "session-sibling":
+                    guard let checkout = app.browser.board.checkouts.first(where: { $0.tree != model.browsing })
+                    else { throw CocoaError(.coderInvalidValue) }
+                    app.browser.select(checkout.tree, model: model, page: .sessions)
+                    app.browser.board.showCheckout(checkout.tree)
+                case "session-files": app.browser.board.filter = .edited
+                case "session-running": app.browser.board.filter = .running
+                case "session-search": app.browser.board.search = "Timeline.swift"
+                case "session-reset": app.browser.board.show()
+                case "session-open-file":
+                    guard let tree = model.browsing, let entry = app.browser.board.filtered.first,
+                          let link = entry.links.first(where: { $0.target.tree == tree }),
+                          let file = link.files.first else { throw CocoaError(.coderInvalidValue) }
+                    app.browser.openChange(file.id, in: link.target, model: model)
+                case "session-file-history":
+                    guard let tree = model.browsing, let id = app.browser.selectedFile,
+                          let snapshot = model.snapshots[tree] else { throw CocoaError(.coderInvalidValue) }
+                    app.browser.showFileHistory(id, snapshot: snapshot)
                 case "settings": model.settingsPage = 0; app.openSettings()
                 case "press-menu", "press-dock":
                     let label = line == "press-menu" ? "在菜单栏显示" : "在扩展坞显示"
@@ -170,12 +194,9 @@ final class BundleCheck {
                         app.openPreview(tree, item: .commit(current.commits[index].hash))
                     }
                 case "menu-scroll":
-                    guard app.popover.isShown,
-                          let scroll: NSScrollView = child(of: app.popover.contentViewController?.view,
-                                                           matching: { $0.documentView != nil }),
-                          let document = scroll.documentView else { throw CocoaError(.coderInvalidValue) }
-                    let end = document.isFlipped ? document.bounds.maxY - 1 : 0
-                    output["scrolled"] = document.scrollToVisible(NSRect(x: 0, y: end, width: 1, height: 1))
+                    guard app.popover.isShown, let (document, end) = menuScrollTarget(app)
+                    else { throw CocoaError(.coderInvalidValue) }
+                    output["scrolled"] = document.scrollToVisible(end)
                 case "menu-candidate", "menu-choose-all", "menu-confirm", "menu-filter", "menu-clear":
                     guard app.popover.isShown, let key = model.focus.session?.key, model.focus.phase == .choice
                     else { throw CocoaError(.coderInvalidValue) }
@@ -252,6 +273,7 @@ final class BundleCheck {
                     output["rss"] = Double(info.resident_size) / 1_048_576
                     output["residentPeak"] = Double(info.resident_size_peak) / 1_048_576
                     output["historyRows"] = app.browser.history.rows.count
+                    output["activityRetained"] = app.browser.board.activity.sessions.count
                     output["overviewRetained"] = app.overviewWindow != nil
                     output["settingsRetained"] = app.settingsWindow != nil
                     output["menuRetained"] = app.popover.contentViewController != nil
@@ -303,6 +325,7 @@ final class BundleCheck {
                 output["visibleLabel"] = app.item.button?.title ?? ""
                 if app.popover.isShown {
                     output["panelHeight"] = app.popover.contentSize.height
+                    output["canScrollMenu"] = menuScrollTarget(app) != nil
                     output["panelFitting"] = app.popover.contentViewController?.view.fittingSize.height ?? 0
                     if let tree = model.focus.targets.first, let current = model.focusedSnapshot(tree) {
                         output["menuCommits"] = app.menuPanel.history(for: current)?.rows.count ?? current.commits.count
@@ -313,6 +336,17 @@ final class BundleCheck {
                 output["watching"] = model.watcherWarning == nil
                 output["overview"] = model.overviewVisible && app.overviewWindow?.contentView != nil
                 if model.overviewVisible && line == "inspect" {
+                    let board = app.browser.board
+                    output["activityBusy"] = board.loading
+                    output["activityError"] = board.inventoryError != nil || board.sessionError != nil
+                    output["activityHistory"] = board.activity.historyAvailable
+                    output["activitySessions"] = board.filtered.count
+                    output["activityCheckouts"] = board.checkouts.count
+                    output["activitySelectedBranch"] = board.target?.branch.label ?? ""
+                    output["activityCurrentBranches"] = board.checkouts.map { $0.target.branch.label }
+                    output["activityFiles"] = board.filtered.map(\.fileCount)
+                    output["activityRunning"] = board.filtered.filter(\.running).count
+                    output["activityBranches"] = board.filtered.map { $0.links.map { $0.target.branch.label } }
                     let graph = app.browser.history
                     output["commits"] = graph.rows.count
                     output["allBranches"] = graph.allLocal
@@ -347,6 +381,16 @@ final class BundleCheck {
         model.stop()
         emit(["quit": true])
         NSApp.terminate(nil)
+    }
+
+    /// Updating the page count can precede AppKit laying out the appended rows.
+    private func menuScrollTarget(_ app: AppDelegate) -> (NSView, NSRect)? {
+        guard let scroll: NSScrollView = child(of: app.popover.contentViewController?.view, matching: {
+            ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height + 1
+        }), let document = scroll.documentView else { return nil }
+        let end = document.isFlipped ? document.bounds.maxY - 1 : document.bounds.minY
+        let rect = NSRect(x: document.bounds.midX, y: end, width: 1, height: 1)
+        return document.visibleRect.contains(rect) ? nil : (document, rect)
     }
 
     private func child<V: NSView>(of view: NSView?, matching: (V) -> Bool) -> V? {

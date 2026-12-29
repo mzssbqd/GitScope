@@ -180,7 +180,7 @@ struct HistoryView: View {
                 Text("\(reader.rows.count) 条").foregroundStyle(Ink.muted).font(.system(size: 13.5)).fixedSize()
             }
             Spacer(minLength: 0)
-            ScopeSearch(placeholder: "搜索已载入的提交、分支或作者", query: $reader.query) { reader.step(1) }
+            ScopeSearch(placeholder: "搜索提交、分支或作者", query: $reader.query) { reader.step(1) }
                 .frame(maxWidth: 296)
             if !reader.query.isEmpty {
                 Text(reader.matches.isEmpty ? "无匹配" : "\(reader.position + 1)/\(reader.matches.count)")
@@ -211,9 +211,8 @@ struct HistoryView: View {
                     } else if !reader.finished {
                         Button(reader.error == nil ? "载入更早的提交" : "重试") { reader.page += 1 }
                             .buttonStyle(ScopeButtonStyle()).padding()
-                    } else {
-                        Text(reader.rows.isEmpty ? "尚无提交" : "已加载到最早的提交")
-                            .font(.system(size: 13.5)).foregroundStyle(Ink.muted).padding(20)
+                    } else if reader.rows.isEmpty {
+                        Text("尚无提交").font(.system(size: 13.5)).foregroundStyle(Ink.muted).padding(20)
                     }
                 }
             }
@@ -296,7 +295,7 @@ private struct CommitRow: View {
                 if columns.shortDate {
                     Text(commit.date, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
                 } else {
-                    Text(commit.date, format: .dateTime.year().month().day().hour().minute())
+                    Text(commit.date, format: .dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute())
                 }
             }.monospacedDigit().lineLimit(1).fixedSize()
                 .help(Text(commit.date, format: .dateTime.year().month().day().hour().minute().second()))
@@ -481,100 +480,5 @@ struct LineCounts: View {
             Text("−\(removed)").foregroundStyle(Ink.red)
         }.font(.system(size: meta, weight: .semibold, design: .monospaced)).fixedSize()
             .accessibilityElement(children: .ignore).accessibilityLabel("新增 \(added) 行，删除 \(removed) 行")
-    }
-}
-
-struct RelatedTreesView: View {
-    let model: ScopeModel
-    let snapshot: GitSnapshot
-    let browser: BrowserState
-    @State private var rows: [TreeListing] = []
-    @State private var loading = true
-    @State private var message: String?
-    @State private var opening: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("\(rows.count) 个工作树").font(.system(size: 15, weight: .semibold))
-                Spacer()
-                if loading { ProgressView().controlSize(.small) }
-            }.padding(.horizontal, 19).frame(height: 52)
-            Hairline()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let message { ReadIssue(message: message).padding() }
-                    ForEach(rows, id: \.path) { row in entry(row) }
-                    if !loading && rows.isEmpty && message == nil {
-                        Text("没有工作树登记记录").foregroundStyle(Ink.muted).padding()
-                    }
-                }
-            }
-        }
-        .task(id: snapshot.readAt) {
-            do {
-                let items = try await model.git.worktrees(snapshot.tree)
-                try Task.checkCancellation()
-                rows = items
-                message = nil
-            } catch is CancellationError { return }
-            catch { message = error.localizedDescription }
-            loading = false
-        }
-        .task(id: opening) {
-            guard let path = opening else { return }
-            do {
-                let result = try await model.resolver.scan(path, options: model.library.options, force: true)
-                try Task.checkCancellation()
-                if let found = result.trees.first(where: {
-                    $0.repositoryID == snapshot.tree.repositoryID && samePath($0.root, path)
-                }), model.library.allows(found) {
-                    if !model.groups.contains(where: { $0.id == found.repositoryID }) {
-                        model.library.setProject(ProjectGroup(directory: found.root, trees: [found], nested: false))
-                    }
-                    model.syncRepositories()
-                    browser.select(found, model: model)
-                } else { message = result.warnings.first ?? "工作树已变化或不在允许范围内。" }
-            } catch is CancellationError { return }
-            catch { message = error.localizedDescription }
-            opening = nil
-        }
-    }
-
-    private func entry(_ row: TreeListing) -> some View {
-        let current = samePath(row.path, snapshot.tree.root)
-        let tone = row.prunable ? Ink.red : current ? Ink.accent : Ink.green
-        return HStack(spacing: 14) {
-            Image(systemName: row.prunable ? "exclamationmark.triangle" : row.locked ? "lock" : "arrow.triangle.branch")
-                .font(.system(size: 19, weight: .semibold)).foregroundStyle(tone)
-                .frame(width: 28, height: 32)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 9) {
-                    Text(row.bare ? "裸仓库" : row.branch ?? "分离 HEAD")
-                        .font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    if let hash = row.head {
-                        Button(String(hash.prefix(8))) { SystemAction.copy(hash) }
-                            .font(Ink.mono).buttonStyle(.plain).foregroundStyle(Ink.accent).help("复制完整哈希 · " + hash)
-                    }
-                    if row.locked { ScopeBadge(text: "已锁定", color: Ink.gold) }
-                    if row.prunable { ScopeBadge(text: "路径已失效", color: Ink.red) }
-                }
-                Text(row.path.singleLine).lineLimit(1).truncationMode(.middle)
-                    .font(.system(size: 14)).foregroundStyle(Ink.muted).help(row.path).textSelection(.enabled)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if current {
-                ScopeBadge(text: "正在浏览", symbol: "checkmark")
-            } else if !row.prunable {
-                if opening == row.path { ProgressView().controlSize(.small) }
-                Button("查看") { opening = row.path }.disabled(opening != nil).buttonStyle(ScopeButtonStyle(compact: true))
-            }
-        }
-        .padding(.horizontal, 19).frame(height: 87)
-        .overlay(alignment: .bottom) { Hairline().padding(.leading, 75) }
-        .contextMenu { Button("复制工作树路径") { SystemAction.copy(row.path) } }
-    }
-
-    private func samePath(_ lhs: String, _ rhs: String) -> Bool {
-        WorkspaceScope.stablePath(lhs) == WorkspaceScope.stablePath(rhs)
     }
 }

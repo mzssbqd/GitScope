@@ -590,9 +590,81 @@ def concurrent_sessions(client, fixture, destination):
         update("UPDATE thread_turns SET status='interrupted' WHERE turn_id='b2'")
         check(0, "after-interruption")
         assert client.query("hide-popover")["closed"]
-        return dict(warnings=results, appearedMs=appeared, clearedMs=cleared)
+        activity = session_index(client, fixture, history, other, destination)
+        return dict(warnings=results, appearedMs=appeared, clearedMs=cleared, activity=activity)
     finally:
         history.close()
+
+
+def session_index(client, fixture, history, other, destination):
+    """The same session touches two branches, a separate command is not a file edit."""
+    db = fixture.thread_db
+    db.execute("ALTER TABLE threads ADD COLUMN git_branch TEXT DEFAULT 'main'")
+    db.execute("UPDATE threads SET git_branch='topic/日历',name='日历交互' WHERE id=?", (fixture.ids["H"],))
+    db.execute("UPDATE threads SET name='检查编译环境' WHERE id=?", (other,))
+    db.execute("UPDATE threads SET updated_at=?", (int(time.time()),))
+    db.commit()
+    history.executescript("""
+        ALTER TABLE thread_items ADD COLUMN item_type TEXT;
+        ALTER TABLE thread_items ADD COLUMN item_json TEXT;
+        ALTER TABLE thread_items ADD COLUMN rollout_ordinal INTEGER;
+    """)
+    # Keep edit timestamps clear of the later same-commit branch switch.
+    now = int((time.time() - 2) * 1000)
+    for ordinal, (key, path, kind) in enumerate([
+            ("A", fixture.a / "Timeline.swift", "fileChange"),
+            ("A", fixture.calendar / "Calendar.swift", "fileChange"),
+            ("other", fixture.a, "commandExecution")], 10):
+        data = {"type": kind, "status": "completed"}
+        if kind == "fileChange":
+            data["changes"] = [{"path": str(path)}]
+        else:
+            data["cwd"] = str(path)
+        history.execute("INSERT INTO thread_items VALUES(?,?,?,?,NULL,NULL,?,?,?)",
+                        (fixture.ids[key], "a2" if key == "A" else "b2", ordinal, now, kind,
+                         json.dumps(data), ordinal))
+    history.commit()
+    client.query("wide")
+    client.query("related")
+    client.query("library")
+    loaded = client.wait(lambda r: r.get("activitySessions") == 3 and not r["activityBusy"])
+    assert not loaded["activityError"] and loaded["activityHistory"] and loaded["activityCheckouts"] == 2, loaded
+    assert sorted(loaded["activityFiles"]) == [0, 0, 2] and loaded["activityRunning"] == 1, loaded
+    assert any(set(branches) == {"main", "topic/日历"} for branches in loaded["activityBranches"]), loaded
+    capture(client, destination, "worktrees")
+    client.query("sessions")
+    client.wait(lambda r: r.get("activitySessions") == 3 and not r["activityBusy"])
+    capture(client, destination, "sessions")
+    client.query("session-branch")
+    client.wait(lambda r: r.get("activitySessions") == 2)
+    client.query("session-files")
+    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityFiles"] == [2])
+    client.query("session-reset")
+    client.query("session-search")
+    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityFiles"] == [2])
+    client.query("session-reset")
+    client.query("session-running")
+    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityRunning"] == 1)
+    client.query("session-open-file")
+    client.wait(lambda r: r.get("numbered") and r.get("inWorktree"))
+    capture(client, destination, "session-diff")
+    client.query("session-file-history")
+    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityFiles"] == [2])
+    capture(client, destination, "session-by-file")
+    client.query("session-reset")
+    client.query("session-sibling")
+    client.wait(lambda r: r.get("activitySelectedBranch") == "topic/日历" and r["activitySessions"] == 2)
+    client.query("sessions")
+    client.wait(lambda r: r.get("activitySessions") == 3 and not r["activityBusy"])
+    git(fixture.calendar, "switch", "-qc", "feature/follow-up")
+    updated = client.wait(lambda r: "feature/follow-up" in r.get("activityCurrentBranches", [])
+                          and r["activitySessions"] == 3, timeout=15)
+    assert any(set(branches) == {"main", "topic/日历"} for branches in updated["activityBranches"]), updated
+    assert all("feature/follow-up" not in branches for branches in updated["activityBranches"]), updated
+    client.query("close")
+    assert client.query("memory")["activityRetained"] == 0
+    return dict(sessions=loaded["activitySessions"], worktrees=loaded["activityCheckouts"],
+                fileLinks=True, search=True, filters=True, siblingSwitch=True, releasedOnClose=True)
 
 
 def exercise(executable, fixture, options):
@@ -754,9 +826,11 @@ def exercise(executable, fixture, options):
                                        and r["panelHeight"] == r["panelFitting"])
                 capture(client, options.capture, "menu-expanded")
                 for count in (123, 128):
+                    client.wait(lambda r: r.get("canScrollMenu"))
                     assert client.query("menu-scroll")["scrolled"]
                     client.wait(lambda r: r["menuCommits"] == count and r["panelHeight"] == expanded["panelHeight"])
-                client.query("menu-scroll")
+                client.wait(lambda r: r.get("canScrollMenu"))
+                assert client.query("menu-scroll")["scrolled"]
                 expected = client.query("menu-last")["expected"]
                 client.wait(lambda r: r.get("historySelected") == expected and r.get("historyFiles") == 2
                             and r.get("commits") == 128 and "panelHeight" not in r)

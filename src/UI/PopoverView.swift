@@ -1,9 +1,10 @@
 import SwiftUI
 
 enum DetailPage: String, CaseIterable {
+    case worktrees = "工作树"
+    case sessions = "AI 会话"
     case changes = "文件改动"
     case history = "提交历史"
-    case worktrees = "工作树"
 }
 
 enum MenuPreview {
@@ -111,10 +112,10 @@ struct PopoverView: View {
         let focus = model.focus
         let caution = focus.phase == .choice || focus.phase == .unavailable
         let subtitle = focus.session?.name?.singleLine ?? ""
-        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.green : Ink.main
+        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.green : Ink.violet
         return HStack(spacing: 9) {
             let badge = HStack(spacing: 5) {
-                Image(systemName: focus.symbol).font(.system(size: 12, weight: .medium))
+                Image(systemName: focus.session != nil && !caution ? "sparkles" : focus.symbol).font(.system(size: 13, weight: .medium))
                 Text(focus.mode == .idle ? "GitScope" : focus.mode.rawValue)
                     .font(.system(size: 12.5, weight: .medium))
                 if single != nil {
@@ -127,7 +128,7 @@ struct PopoverView: View {
                     .accessibilityValue(panel.showingOrigin ? "已展开" : "已收起").help("核对会话来源和工作树路径")
             } else { badge }
             if !subtitle.isEmpty {
-                Text(subtitle).font(.system(size: 13, weight: .regular)).foregroundStyle(Ink.muted).lineLimit(1)
+                Text(subtitle).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.main).lineLimit(1)
                     .truncationMode(.middle).help(subtitle + "\n" + (focus.session?.cwd ?? ""))
             }
             Spacer(minLength: 1)
@@ -137,12 +138,8 @@ struct PopoverView: View {
                 } else if model.library.pinned != nil {
                     Button("恢复跟随") { model.unpin() }
                 } else if model.focus.session != nil && focus.phase != .choice {
-                    Button { model.openPicker() } label: {
-                        HStack(spacing: 4) {
-                            Text("更换仓库")
-                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
-                        }
-                    }
+                    IconButton("更换仓库", "arrow.left.arrow.right") { model.openPicker() }
+                        .foregroundStyle(Ink.muted)
                 }
             }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.main).fixedSize()
         }
@@ -163,8 +160,8 @@ struct PopoverView: View {
                     .contextMenu { Button("复制完整路径") { SystemAction.copy(tree.root) } }
                 if !tree.isBare {
                     Button { actions.overview(tree, .worktrees) } label: {
-                        Text(label)
-                            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(concurrent != nil ? Ink.gold : Ink.muted)
+                        ScopeBadge(text: label, symbol: concurrent == nil ? nil : "person.2.fill",
+                                   color: concurrent != nil ? Ink.gold : Ink.accent)
                     }.buttonStyle(.plain).fixedSize().help(hint + "查看工作树\n" + tree.root)
                 }
                 Spacer(minLength: 0)
@@ -258,7 +255,7 @@ struct PopoverView: View {
                                 TreeSnippet(model: model, tree: tree, relativeTo: model.focus.session?.cwd,
                                             focused: true).frame(height: 55).padding(.horizontal, 9)
                                     .contentShape(Rectangle())
-                            }.buttonStyle(MenuRowStyle())
+                            }.buttonStyle(HoverRowStyle())
                             IconButton("固定此工作树", "pin") { model.pin(tree) }
                         }.frame(height: 58)
                     }
@@ -288,9 +285,16 @@ struct PopoverView: View {
                 Label("全部仓库", systemImage: "sidebar.left")
                     .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main)
             }.buttonStyle(.plain).keyboardShortcut("1").help("全部仓库 ⌘1")
+            if let tree = single, model.focusedSnapshot(tree) != nil, !tree.isBare {
+                Hairline(vertical: true).frame(height: 15)
+                Button { actions.overview(tree, .sessions) } label: {
+                    Label("AI 会话", systemImage: "sparkles").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Ink.violet)
+                }.buttonStyle(.plain).help("查看各分支的 Codex 会话与编辑记录")
+            }
             Spacer(minLength: 0)
             if let tree = single, let snapshot = model.focusedSnapshot(tree) {
-                RelativeRead(date: snapshot.readAt).font(.system(size: 12.5)).foregroundStyle(Ink.muted)
+                RelativeRead(date: snapshot.readAt).font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             IconButton("刷新 ⌘R", "arrow.clockwise") { model.poll(refresh: true) }.keyboardShortcut("r")
             Hairline(vertical: true).frame(height: 16)
@@ -329,7 +333,7 @@ private struct BranchLine: View {
             } else {
                 HStack(spacing: 7) {
                     local
-                    if !snapshot.tree.isBare && snapshot.upstream != .detached && snapshot.upstream != .unborn {
+                    if !snapshot.tree.isBare && snapshot.upstream != .none && snapshot.upstream != .detached && snapshot.upstream != .unborn {
                         Text("·")
                         Text(snapshot.upstream.text).lineLimit(1).truncationMode(.middle)
                     }
@@ -346,30 +350,12 @@ private struct BranchLine: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 if ahead == 0 && behind == 0 {
-                    Text("本地记录一致").foregroundStyle(Ink.green)
+                    Image(systemName: "checkmark.circle").foregroundStyle(Ink.green)
                 } else {
-                    if ahead > 0 { Text("↑ 领先 \(ahead)").foregroundStyle(Ink.green) }
-                    if behind > 0 { Text("↓ 落后 \(behind)").foregroundStyle(Ink.gold) }
+                    if ahead > 0 { Text("↑\(ahead)").foregroundStyle(Ink.green) }
+                    if behind > 0 { Text("↓\(behind)").foregroundStyle(Ink.gold) }
                 }
             }.fixedSize().font(.system(size: 13.5, weight: .semibold)).monospacedDigit()
-        }
-    }
-}
-
-private struct MenuRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Row(label: configuration.label, pressed: configuration.isPressed)
-    }
-
-    private struct Row: View {
-        let label: ButtonStyleConfiguration.Label
-        let pressed: Bool
-        @State private var hovered = false
-
-        var body: some View {
-            label.background(pressed ? Ink.selected : hovered ? Ink.inset : .clear,
-                             in: RoundedRectangle(cornerRadius: 8))
-                .onHover { hovered = $0 }
         }
     }
 }
@@ -403,9 +389,8 @@ private struct MenuChanges: View {
                     Text("工作区干净").font(.system(size: 15, weight: .semibold))
                 } else {
                     Text("文件改动").font(.system(size: 15, weight: .semibold))
-                    Text("\(snapshot.files.count)").font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(Ink.muted).padding(.horizontal, 5).frame(minWidth: 19, minHeight: 19)
-                        .background(Ink.inset, in: RoundedRectangle(cornerRadius: 5)).accessibilityLabel("\(snapshot.files.count) 个文件有改动")
+                    Metric(value: snapshot.files.count, tone: Ink.accent)
+                        .accessibilityLabel("\(snapshot.files.count) 个文件有改动")
                     if snapshot.conflicts > 0 {
                         Text("\(snapshot.conflicts) 个冲突").font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Ink.red)
@@ -437,10 +422,11 @@ private struct MenuChanges: View {
                             Text(file.displayPath).lineLimit(1).truncationMode(.middle)
                                 .font(.system(size: 14, weight: .regular)).foregroundStyle(Ink.main)
                             Spacer(minLength: 0)
-                            Text(file.description).font(.system(size: 12.5, weight: .medium)).foregroundStyle(status.color)
-                                .lineLimit(1).fixedSize()
+                            if file.staged || file.conflict || !file.untracked {
+                                ScopeBadge(text: file.description, color: status.color).fixedSize()
+                            }
                         }.padding(.horizontal, 8).frame(height: 31).contentShape(Rectangle())
-                    }.buttonStyle(MenuRowStyle()).help(file.displayPath + "\n" + file.description)
+                    }.buttonStyle(HoverRowStyle()).help(file.displayPath + "\n" + file.description)
                 }
             }
         }.padding(.horizontal, 9).padding(.vertical, 12)
@@ -469,7 +455,7 @@ private struct RecentCommits: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Text("最近提交").font(.system(size: 15, weight: .semibold)).fixedSize()
-                if let summary, summary != .first, summary != .noBaseline {
+                if let summary, summary != .first, summary != .noBaseline, summary != .unchanged {
                     Text(summary.text).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                         .foregroundStyle(tone(summary)).help(summary.text)
                 }
@@ -541,7 +527,7 @@ private struct RecentCommits: View {
                         }.padding(.horizontal, 5).padding(.vertical, 4)
                             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                             .contentShape(Rectangle())
-                    }.buttonStyle(MenuRowStyle())
+                    }.buttonStyle(HoverRowStyle())
                         .help(item.subject + "\n" + item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))
                     HashButton(commit: item, pointSize: 12.5).fixedSize().frame(minWidth: 69).padding(.trailing, 8)
                 }.frame(height: reader == nil ? nil : rowHeight)
@@ -704,7 +690,7 @@ struct CandidateSelector: View {
                                 .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(MenuRowStyle())
+                            .buttonStyle(HoverRowStyle())
                             .accessibilityValue(selected ? "已选择" : "未选择")
                         }
                     }

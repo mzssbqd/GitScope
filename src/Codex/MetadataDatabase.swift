@@ -105,6 +105,14 @@ final class MetadataDatabase {
 
     deinit { sqlite3_close(handle) }
 
+    /// A short, consistent read of multiple tables while Codex continues writing its WAL.
+    func snapshot<T>(_ body: () throws -> T) throws -> T {
+        let status = sqlite3_exec(handle, "BEGIN", nil, nil, nil)
+        guard status == SQLITE_OK else { throw CodexReadError.sqlite(status) }
+        defer { sqlite3_exec(handle, "ROLLBACK", nil, nil, nil) }
+        return try body()
+    }
+
     func version() throws -> Int64 {
         let values = try rows("PRAGMA data_version") { sqlite3_column_int64($0, 0) }
         guard let value = values.first else { throw CodexReadError.incompatible }

@@ -10,6 +10,7 @@ actor CodexAdapter {
     private var directory: DirectoryStamp?
     private var connections: Connections?
     private var cache: Reading?
+    private var index = SessionIndex()
 
     private struct DirectoryStamp: Equatable {
         let inode: ino_t
@@ -54,6 +55,7 @@ actor CodexAdapter {
         directory = nil
         connections = nil
         cache = nil
+        index = SessionIndex()
     }
 
     func read(force: Bool) throws -> DesktopSignal {
@@ -87,6 +89,27 @@ actor CodexAdapter {
         guard reading.uniqueName == true else { return .uncertain("存在同名会话，请手动确认工作树。") }
         guard window.count == 1 else { return .uncertain("无法确认 Codex 主窗口数量，请手动选择工作树。") }
         return SessionObservation(signal: reading.signal, verified: true, reason: "本地路由与唯一窗口标题一致")
+    }
+
+    /// An independent reader uses the local route only as an account anchor.
+    /// The browsed repository may be different from the one that has focus.
+    func sessions(in checkouts: [ActivityCheckout], bindings: [SessionBinding],
+                  exclusions: [String], now: Date = Date()) throws -> SessionActivity {
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            guard case .local(let anchor) = try read(force: true), let pair = connections, let cache else {
+                throw CodexReadError.unavailable
+            }
+            let result = try index.read(home: home, threads: pair.threads, anchor: anchor,
+                                        checkouts: checkouts, bindings: bindings, exclusions: exclusions, now: now)
+            try Task.checkCancellation()
+            guard try pair.versions() == cache.versions,
+                  try DatabaseIdentity(url: pair.threadURL) == pair.threads.identity,
+                  try DatabaseIdentity(url: home.appendingPathComponent(".codex-global-state.sqlite")) == pair.global.identity
+            else { continue }
+            return result
+        }
+        throw CodexReadError.transitioning
     }
 
     /// A missing or stale activity source must not disturb ordinary route tracking.

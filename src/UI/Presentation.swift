@@ -226,9 +226,20 @@ struct ReadIssue: View {
 struct UpstreamLine: View {
     let value: Upstream
     var body: some View {
-        Label(value.text, systemImage: "arrow.up.arrow.down")
-            .lineLimit(1).truncationMode(.middle)
-            .font(.system(size: 13).monospacedDigit()).help(value.text + " · 仅基于本地跟踪记录")
+        HStack(spacing: 8) {
+            switch value {
+            case let .tracking(name, ahead, behind):
+                Label(name.singleLine, systemImage: "cloud").lineLimit(1).truncationMode(.middle)
+                if ahead > 0 { Label("\(ahead)", systemImage: "arrow.up").foregroundStyle(Ink.green).fixedSize() }
+                if behind > 0 { Label("\(behind)", systemImage: "arrow.down").foregroundStyle(Ink.gold).fixedSize() }
+                if ahead == 0 && behind == 0 { Image(systemName: "checkmark").foregroundStyle(Ink.green) }
+            case .gone, .unknown:
+                Label(value.text, systemImage: "exclamationmark.triangle").lineLimit(1).foregroundStyle(Ink.gold)
+            case .none, .unborn, .detached:
+                EmptyView()
+            }
+        }.font(Ink.caption.monospacedDigit()).help(value.text + " · 基于本地跟踪记录")
+            .accessibilityElement(children: .ignore).accessibilityLabel(value.text)
     }
 }
 
@@ -261,9 +272,9 @@ struct RelativeRead: View {
     var body: some View {
         TimelineView(.periodic(from: date, by: 5)) { current in
             let seconds = max(0, Int(current.date.timeIntervalSince(date)))
-            Text(seconds < 5 ? "刚刚读取" : seconds < 60 ? "\(seconds) 秒前读取" :
-                    seconds < 3600 ? "\(seconds / 60) 分钟前读取" : "\(seconds / 3600) 小时前读取")
-                .help(date.formatted(date: .abbreviated, time: .standard))
+            Label(seconds < 60 ? "刚刚" : seconds < 3600 ? "\(seconds / 60) 分钟前" : "\(seconds / 3600) 小时前",
+                  systemImage: "clock")
+                .help("上次读取 · " + date.formatted(date: .abbreviated, time: .standard))
         }
     }
 }

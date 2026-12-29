@@ -31,7 +31,7 @@ struct SettingsView: View {
                             Spacer(minLength: 0)
                         }
                         .font(.system(size: 14.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(Ink.main)
+                        .foregroundStyle(selected ? Ink.accent : Ink.main)
                         .padding(.horizontal, 12).frame(height: 38)
                         .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
@@ -88,11 +88,18 @@ struct SettingsView: View {
                         }.padding(14)
                     }
                     Hairline()
-                    HStack {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("菜单栏内容").fontWeight(.medium)
-                            Text("图标被挤出时可选“仅图标”").foregroundStyle(Ink.muted).font(Ink.caption)
-                        }
+                    HStack(spacing: 12) {
+                        SymbolTile(symbol: "rectangle.topthird.inset.filled", tone: Ink.indigo, side: 30)
+                        Text("菜单栏内容").fontWeight(.medium).fixedSize()
+                        let sample = MenuLabel.compose(model, width: 165)
+                        HStack(spacing: 5) {
+                            Image(systemName: sample.symbol)
+                            if !sample.title.isEmpty { Text(sample.title).lineLimit(1).truncationMode(.middle) }
+                        }.font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                            .padding(.horizontal, 10).frame(height: 24)
+                            .background(Ink.canvas, in: Capsule())
+                            .help("菜单栏预览 · 空间不足时可选「仅图标」")
+                            .accessibilityLabel("菜单栏预览 " + sample.title)
                         Spacer()
                         HStack(spacing: 2) {
                             ForEach(DisplayDensity.allCases) { item in
@@ -104,7 +111,8 @@ struct SettingsView: View {
                             .disabled(!preferences.presence.menuBar).opacity(preferences.presence.menuBar ? 1 : 0.5)
                     }.padding(.horizontal, 15).padding(.vertical, 10)
                     Hairline()
-                    HStack {
+                    HStack(spacing: 12) {
+                        SymbolTile(symbol: "circle.lefthalf.filled", tone: Ink.violet, side: 30)
                         Text("外观").fontWeight(.medium)
                         Spacer()
                         HStack(spacing: 2) {
@@ -118,11 +126,14 @@ struct SettingsView: View {
                     }.padding(.horizontal, 15).padding(.vertical, 9)
                 }
                 settingGroup("会话与启动") {
-                    HStack {
+                    HStack(spacing: 12) {
+                        SymbolTile(symbol: model.library.pinned == nil ? "sparkles" : "pin.fill",
+                                   tone: Ink.violet, side: 30)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(model.library.pinned == nil ? "跟随本地会话" : "已固定工作树").fontWeight(.semibold)
                             if let target = model.library.pinned {
-                                Text(target.root).font(Ink.caption).lineLimit(1).truncationMode(.middle).help(target.root)
+                                Text(target.displayName).font(Ink.caption).foregroundStyle(Ink.muted)
+                                    .lineLimit(1).truncationMode(.middle).help(target.root)
                             } else {
                                 Text(model.focus.shortTitle).font(Ink.caption).foregroundStyle(Ink.muted)
                             }
@@ -139,12 +150,12 @@ struct SettingsView: View {
                         }.buttonStyle(ScopeButtonStyle(compact: true))
                     }.padding(.horizontal, 15).padding(.vertical, 10)
                     Hairline()
-                    SettingsSwitch(title: "核对 Codex 窗口标题", detail: "标题与唯一会话名匹配时显示“当前会话”，需要辅助功能权限。",
-                                   icon: "macwindow", value: $preferences.verifyTitle)
+                    SettingsSwitch(title: "核对 Codex 窗口标题", detail: "需要辅助功能权限，匹配后显示「当前会话」",
+                                   icon: "macwindow", value: $preferences.verifyTitle, showDetail: true)
                         .onChange(of: preferences.verifyTitle) { _, _ in model.poll(refresh: true) }
                     if preferences.verifyTitle && model.windowInfo?.trusted != true {
                         HStack {
-                            Text("暂未授权，仍可使用最近路由、手选和固定。").font(.callout).foregroundStyle(Ink.muted)
+                            Label("暂未授权", systemImage: "lock").font(.callout).foregroundStyle(Ink.muted)
                             Spacer()
                             Button("前往辅助功能设置") {
                                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -163,8 +174,11 @@ struct SettingsView: View {
                         Button("在系统设置中确认登录项") { SMAppService.openSystemSettingsLoginItems() }.padding(12)
                     }
                 }
-                Label("只读本机 Git 状态。上游数据来自本地跟踪引用。", systemImage: "lock")
-                    .font(.caption).foregroundStyle(Ink.muted)
+                HStack(spacing: 16) {
+                    Label("本机只读", systemImage: "lock")
+                    Label("不读取聊天正文", systemImage: "text.bubble")
+                }.font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.leading, 12)
+                    .help("Git 状态与上游引用来自本机，会话关联使用名称、路径和活动时间")
             }.padding(.horizontal, 3).padding(.top, 2).padding(.bottom, 14)
         }
     }
@@ -196,12 +210,12 @@ struct SettingsView: View {
         settingsList {
             settingsCard("允许扫描的位置") {
                 Text(model.library.allowedRoots.isEmpty ?
-                     "默认在当前本地会话目录和手选项目内识别 Git 仓库，向下最多三层。添加位置后将仅允许这些目录及其子目录。" :
-                     "只扫描以下目录及其子目录。移除全部位置后恢复默认范围。")
+                     "默认扫描会话目录和手选项目，最多三层。添加后仅扫描指定位置。" :
+                     "仅扫描下列目录及其子目录。全部移除后恢复默认范围。")
                     .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 ForEach(model.library.allowedRoots, id: \.self) { item in
                     HStack {
-                        Text(item).lineLimit(1).truncationMode(.middle).help(item)
+                        Label(item, systemImage: "folder").lineLimit(1).truncationMode(.middle).help(item)
                         Spacer()
                         IconButton("移除允许位置", "minus.circle") {
                             model.updateScope(roots: model.library.allowedRoots.filter { $0 != item },
@@ -226,8 +240,8 @@ struct SettingsView: View {
                 if let pathWarning { ReadIssue(message: pathWarning) }
             }
             settingsCard("额外排除的目录名") {
-                Text("递归扫描默认跳过依赖、缓存、构建目录和符号链接。自定义排除按完整目录名匹配，忽略大小写。")
-                    .foregroundStyle(Ink.muted)
+                Text("按完整目录名匹配，忽略大小写。").foregroundStyle(Ink.muted)
+                    .help("默认跳过依赖、缓存、构建目录和符号链接")
                 let name = exclusion.trimmingCharacters(in: .whitespacesAndNewlines)
                 HStack {
                     TextField("例如 Archives", text: $exclusion).textFieldStyle(.plain)
@@ -240,7 +254,7 @@ struct SettingsView: View {
                 }
                 ForEach(model.library.excludedNames, id: \.self) { name in
                     HStack {
-                        Text(name)
+                        Label(name, systemImage: "folder.badge.minus")
                         Spacer()
                         IconButton("取消排除", "minus.circle") {
                             model.updateScope(roots: model.library.allowedRoots,
@@ -259,15 +273,17 @@ struct SettingsView: View {
     private var bindings: some View {
         settingsList {
             settingsCard("已保存的选择") {
-                Text("同一目录下的各条会话分别记忆。清除后，下次识别将重新核对。不会删除 Git 文件或 Codex 数据。")
-                    .foregroundStyle(Ink.muted)
-                if model.library.bindings.isEmpty { Text("还没有手动绑定的会话。").foregroundStyle(Ink.muted) }
+                if model.library.bindings.isEmpty {
+                    Label("暂无手动绑定", systemImage: "link").foregroundStyle(Ink.muted)
+                } else {
+                    Text("清除后重新识别，保留 Git 文件和 Codex 数据。").foregroundStyle(Ink.muted)
+                }
                 ForEach(model.library.bindings, id: \.key) { item in
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(name(item.key)).bold()
                             ForEach(item.trees) { tree in
-                                Text(tree.root).font(.callout).foregroundStyle(Ink.muted)
+                                Label(tree.root, systemImage: "arrow.triangle.branch").font(.callout).foregroundStyle(Ink.muted)
                                     .lineLimit(1).truncationMode(.middle).help(tree.root)
                             }
                         }
@@ -277,13 +293,16 @@ struct SettingsView: View {
                 }
             }
             settingsCard("观察记录") {
-                Text("仅在本机保留最近 100 条会话的工作树和比较用提交哈希。清除后将从下一次读取开始记录。")
-                    .foregroundStyle(Ink.muted)
-                Button("清除观察记录") {
-                    model.library.visits.removeAll()
-                    model.baseline = nil
-                    model.summaries.removeAll()
-                }.disabled(model.library.visits.isEmpty)
+                HStack(spacing: 10) {
+                    Label("本机会话", systemImage: "clock.arrow.circlepath")
+                    Text("\(model.library.visits.count) / 100").monospacedDigit().foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button("清除观察记录") {
+                        model.library.visits.removeAll()
+                        model.baseline = nil
+                        model.summaries.removeAll()
+                    }.disabled(model.library.visits.isEmpty)
+                }.help("保存最近 100 条会话的工作树和提交哈希，清除后从下一次访问开始比较")
             }
             settingsCard("本机记录文件") {
                 if let warning = model.storeWarning { ReadIssue(message: warning) }
@@ -385,17 +404,19 @@ private struct SettingsSwitch: View {
     let detail: String
     let icon: String
     @Binding var value: Bool
+    var showDetail = false
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                .frame(width: 22)
+            SymbolTile(symbol: icon, tone: value ? Ink.branch : Ink.muted, side: 30)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Ink.main)
-                Text(detail).font(Ink.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Ink.main)
+                if showDetail {
+                    Text(detail).font(Ink.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 4)
             ScopeSwitch(title: title, detail: detail, value: $value).frame(width: 42, height: 25)
-        }.padding(.horizontal, 15).padding(.vertical, 9)
+        }.padding(.horizontal, 15).padding(.vertical, 10).help(detail)
     }
 }
 

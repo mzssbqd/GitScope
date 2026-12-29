@@ -36,6 +36,7 @@ final class ScopeModel {
     var summaries: [Worktree: VisitSummary] = [:]
     var browsing: Worktree?
     var overviewVisible = false
+    var activityRevision = 0
     var menuPresented = false {
         didSet { if !menuPresented { concurrentSessionCount = nil } }
     }

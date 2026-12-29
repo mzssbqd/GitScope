@@ -153,6 +153,7 @@ extension ScopeModel {
 
     func refreshOverview(force: Bool = false) {
         guard overviewVisible else { return }
+        if force { activityRevision &+= 1 }
         lastOverview = ProcessInfo.processInfo.systemUptime
         if let browsing, !focus.targets.contains(browsing) {
             request(browsing, priority: true, maxAge: force ? 0 : 8)

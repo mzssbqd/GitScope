@@ -571,3 +571,228 @@ extension CodexAdapterTests {
         try await checkActivity(false, in: tree)
     }
 }
+
+extension CodexAdapterTests {
+    private func repositoryFixture() throws -> (ActivityCheckout, ActivityCheckout, FixtureStore) {
+        let (tree, history) = try activityFixture()
+        let linked = tree.root + "/tmp/Checkout"
+        try FileManager.default.createDirectory(atPath: linked + "/.git", withIntermediateDirectories: true)
+        let other = Worktree(root: linked, gitDir: tree.commonDir + "/worktrees/child", commonDir: tree.commonDir)
+        try threads.execute("""
+            ALTER TABLE threads ADD COLUMN git_branch TEXT DEFAULT 'main';
+            UPDATE threads SET updated_at=\(Self.clock), name='同名会话';
+            """)
+        try history.execute("""
+            ALTER TABLE thread_items ADD COLUMN item_type TEXT;
+            ALTER TABLE thread_items ADD COLUMN item_json TEXT;
+            ALTER TABLE thread_items ADD COLUMN rollout_ordinal INTEGER;
+            """)
+        func checkout(_ item: Worktree, branch: String?) -> ActivityCheckout {
+            let hash = String(repeating: "a", count: 40)
+            let row = TreeListing(path: item.root, head: hash, branch: branch, locked: false, prunable: false, bare: false)
+            let entries = (branch == nil ? "" :
+                "\(hash)\0HEAD@{\(Self.clock - 60)}\0checkout: moving from old to main\0") +
+                "\(hash)\0HEAD@{\(Self.clock - 86400)}\0commit: initial\0"
+            let trace = BranchTimeline(log: Data(entries.utf8), head: hash, current: ActivityBranch(branch))
+            return ActivityCheckout(tree: item, listing: row, timeline: trace)
+        }
+        return (checkout(tree, branch: "main"), checkout(other, branch: nil), history)
+    }
+
+    private func activity(_ checkouts: [ActivityCheckout], bindings: [SessionBinding] = [],
+                          exclusions: [String] = []) async throws -> SessionActivity {
+        try await adapter.sessions(in: checkouts, bindings: bindings, exclusions: exclusions,
+                                   now: Date(timeIntervalSince1970: Double(Self.clock)))
+    }
+
+    private func addItem(_ db: FixtureStore, thread: String, order: Int, age: Int64 = 1,
+                         type: String = "fileChange", status: String = "completed", path: String) throws {
+        let fields: [String: Any] = ["type": type, "status": status, "cwd": path, "changes": [["path": path]],
+                                     "command": "not a path", "aggregatedOutput": "ignored"]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+        let time = (Self.clock - age) * 1_000
+        try db.execute("""
+            INSERT INTO thread_items VALUES ('\(thread)','a',\(order),\(time),NULL,NULL,
+            '\(type)','\(json.replacingOccurrences(of: "'", with: "''"))',\(order));
+            """)
+    }
+
+    func testFileEditsFollowTheirCheckoutAndBranchAtEditTime() async throws {
+        let (main, other, history) = try repositoryFixture()
+        defer { history.close() }
+        let file = "/src/同名.swift"
+        for checkout in [main, other] {
+            try FileManager.default.createDirectory(atPath: checkout.tree.root + "/src", withIntermediateDirectories: true)
+        }
+        try addItem(history, thread: first, order: 1, age: 7200, path: main.tree.root + file)
+        try addItem(history, thread: first, order: 2, age: 3600, path: other.tree.root + file)
+        try addItem(history, thread: first, order: 3, age: 12, path: main.tree.root + file)
+        try addItem(history, thread: first, order: 4, path: main.tree.root + file)
+        try addItem(history, thread: second, order: 5, type: "commandExecution", path: other.tree.root)
+        let initial = try Data(contentsOf: history.url)
+        let result = try await activity([main, other])
+        XCTAssertEqual(result.sessions.count, 2)
+        XCTAssertTrue(result.historyAvailable)
+        XCTAssertEqual(result.sessions.first?.name, result.sessions.last?.name)
+        XCTAssertEqual(result.matches(main.target).first?.link.files.map(\.path), ["src/同名.swift"])
+        XCTAssertEqual(result.matches(main.target).first?.link.dailyEdits.values.reduce(0, +), 2)
+        XCTAssertTrue(try XCTUnwrap(result.matches(main.target).first?.link.recentlyActive))
+        let past = ActivityTarget(tree: main.tree, branch: .named("old"))
+        XCTAssertEqual(result.matches(past).count, 1)
+        XCTAssertFalse(try XCTUnwrap(result.matches(past).first?.link.recentlyActive))
+        XCTAssertEqual(result.matches(other.target).map(\.link.evidence), [.command, .edited])
+        XCTAssertEqual(result.matches(other.target, file: Data("src/同名.swift".utf8)).first?.session.id.id, first)
+        XCTAssertTrue(result.matches(other.target, file: Data("src/other.swift".utf8)).isEmpty)
+        XCTAssertEqual(result.sessions.first?.fileCount, 3)
+        XCTAssertEqual(try Data(contentsOf: history.url), initial)
+    }
+
+    func testEditIndexRejectsUnrelatedPathsAndUnsuccessfulActions() async throws {
+        let (main, other, history) = try repositoryFixture()
+        defer { history.close() }
+        let root = main.tree.root
+        try FileManager.default.createSymbolicLink(atPath: root + "/shortcut", withDestinationPath: home.path)
+        try FileManager.default.createDirectory(atPath: root + "/sub/.git", withIntermediateDirectories: true)
+        for (offset, path) in ["-copy/text", "/../file", "/.git/HEAD", "/shortcut/file", "/sub/file",
+                               "/ignored/file", "//bad", "/./other", "/tmp/Checkout/hidden"].enumerated() {
+            try addItem(history, thread: first, order: offset, path: root + path)
+        }
+        try addItem(history, thread: first, order: 10, path: "relative")
+        try addItem(history, thread: first, order: 11, status: "failed", path: root + "/failure")
+        try addItem(history, thread: first, order: 12, status: "inProgress", path: root + "/pending")
+        try addItem(history, thread: first, order: 13, type: "agentMessage", path: root + "/text")
+        try addItem(history, thread: first, order: 14, type: "userMessage", path: root + "/text")
+        try addItem(history, thread: first, order: 15, path: root + "/only.txt")
+        try history.execute("""
+            INSERT INTO thread_items VALUES ('\(first)','a',16,1,NULL,NULL,'fileChange','not json',16)
+            """)
+        let result = try await activity([main], exclusions: ["IgNoReD"])
+        XCTAssertEqual(result.matches(main.target).first?.link.files.map(\.path), ["only.txt"])
+        XCTAssertEqual(result.matches(main.target).last?.link.evidence, .associated)
+        XCTAssertTrue(result.matches(other.target).isEmpty)
+    }
+
+    func testActivityRefreshesOnNewEventsAndRevalidatesAccountAndParent() async throws {
+        let (main, other, history) = try repositoryFixture()
+        defer { history.close() }
+        try addItem(history, thread: second, order: 1, path: main.tree.root + "/original")
+        let firstRead = try await activity([main, other])
+        XCTAssertEqual(firstRead.sessions.count, 2)
+        try addItem(history, thread: second, order: 2, path: other.tree.root + "/second")
+        try history.execute("UPDATE thread_turns SET status='completed' WHERE thread_id='\(second)'")
+        let updated = try await activity([main, other])
+        XCTAssertEqual(updated.matches(other.target).first?.session.id.id, second)
+        XCTAssertEqual(updated.matches(other.target).first?.session.running, false)
+        for change in ["archived=1", "source='remote'", "attached_thread_parent_id='parent'",
+                       "creator_account_id='foreign'", "creator_user_id='foreign'", "creator_account_id=NULL"] {
+            try threads.execute("UPDATE threads SET \(change) WHERE id='\(second)'")
+            let hidden = try await activity([main, other])
+            XCTAssertEqual(hidden.sessions.map(\.key.id), [first])
+            try threads.execute("""
+                UPDATE threads SET archived=0, source='vscode', attached_thread_parent_id=NULL,
+                       creator_account_id='account',creator_user_id='user' WHERE id='\(second)'
+                """)
+        }
+        try threads.execute("INSERT INTO thread_spawn_edges VALUES ('\(second)')")
+        let hidden = try await activity([main, other])
+        XCTAssertEqual(hidden.sessions.map(\.key.id), [first])
+        try setRoute(#""/settings""#)
+        do {
+            _ = try await activity([main, other])
+            XCTFail("An unverified owner must not expose cached activity")
+        } catch { XCTAssertEqual(error as? CodexReadError, .unavailable) }
+    }
+
+    func testMetadataOnlyFallbackKeepsBindingsDistinctFromEdits() async throws {
+        let (main, other, history) = try repositoryFixture()
+        history.close()
+        try FileManager.default.removeItem(at: history.url)
+        let anchor = try await local()
+        let binding = SessionBinding(session: anchor, trees: [main.tree, other.tree])
+        try threads.execute("UPDATE threads SET git_branch='old' WHERE id='\(second)'")
+        let result = try await activity([main, other], bindings: [binding])
+        XCTAssertFalse(result.historyAvailable)
+        XCTAssertEqual(result.matches(other.target).map(\.session.key), [anchor.key])
+        XCTAssertEqual(result.matches(main.target).count, 1)
+        XCTAssertEqual(result.matches(ActivityTarget(tree: main.tree, branch: .named("old"))).count, 1)
+        XCTAssertTrue(result.sessions.allSatisfy { !$0.running && $0.fileCount == 0 })
+        XCTAssertTrue(result.sessions.flatMap(\.links).allSatisfy { $0.evidence == .associated })
+    }
+
+    func testCheckoutTimeBoundaryAndExpiredHistoryRemainUnknown() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        for (order, age) in [Int64(60), 90_000].enumerated() {
+            try addItem(history, thread: first, order: order, age: age, path: main.tree.root + "/\(order).txt")
+        }
+        let result = try await activity([main])
+        let unknown = ActivityTarget(tree: main.tree, branch: .unknown)
+        XCTAssertEqual(result.matches(unknown).first?.link.files.count, 2)
+        XCTAssertEqual(result.matches(main.target).map(\.session.id.id), [second])
+    }
+
+    func testFileHistoryUsesTheLastEditOfTheChosenPath() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        try addItem(history, thread: first, order: 1, age: 40, path: main.tree.root + "/same.txt")
+        try addItem(history, thread: second, order: 2, age: 30, path: main.tree.root + "/same.txt")
+        try addItem(history, thread: first, order: 3, age: 1, path: main.tree.root + "/latest.txt")
+        try history.execute("UPDATE thread_turns SET status='completed' WHERE thread_id='\(second)'")
+        let result = try await activity([main])
+        XCTAssertEqual(result.matches(main.target).map(\.session.id.id), [first, second])
+        let matches = result.matches(main.target, file: Data("same.txt".utf8))
+        XCTAssertEqual(matches.map(\.session.id.id), [second, first])
+        XCTAssertEqual(matches.last?.date, Date(timeIntervalSince1970: Double(Self.clock - 40)))
+    }
+
+    func testCachedPathsRecheckMissingAndNestedWorktrees() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        let folder = main.tree.root + "/isolated"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try addItem(history, thread: first, order: 1, path: folder + "/test")
+        let initial = try await activity([main])
+        XCTAssertEqual(initial.matches(main.target).first?.link.files.map(\.path), ["isolated/test"])
+        try FileManager.default.removeItem(atPath: folder)
+        let missing = try await activity([main])
+        let unknown = ActivityTarget(tree: main.tree, branch: .unknown)
+        XCTAssertEqual(missing.matches(unknown).first?.link.files.map(\.path), ["isolated/test"])
+        XCTAssertFalse(missing.matches(main.target).contains { $0.link.evidence == .edited })
+        try FileManager.default.createDirectory(atPath: folder + "/.git", withIntermediateDirectories: true)
+        let nested = try await activity([main])
+        XCTAssertFalse(nested.sessions.contains { $0.fileCount > 0 })
+    }
+
+    func testCompletedChangesSpanningCheckoutDoNotInheritEitherBranch() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        try addItem(history, thread: first, order: 1, age: 61, path: main.tree.root + "/boundary")
+        try history.execute("UPDATE thread_items SET completed_at_ms=\((Self.clock - 59) * 1000) WHERE item_type='fileChange'")
+        try addItem(history, thread: first, order: 2, age: -100, path: main.tree.root + "/future")
+        let result = try await activity([main])
+        let unknown = ActivityTarget(tree: main.tree, branch: .unknown)
+        XCTAssertEqual(result.matches(unknown).first?.link.files.map(\.path), ["boundary"])
+        XCTAssertEqual(result.sessions.flatMap(\.links).flatMap(\.files).count, 1)
+    }
+
+    func testFileMovesContainOnlyVerifiedPathsAndIgnoreToolOutput() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        let root = main.tree.root
+        let json: [String: Any] = [
+            "type": "fileChange", "status": "completed",
+            "changes": [
+                ["path": root + "/original", "kind": ["type": "update", "move_path": root + "/new"]],
+                ["path": root + "/second", "kind": ["type": "update", "movePath": root + "-other/private"]]
+            ],
+            "command": root + "/ignore", "aggregatedOutput": root + "/ignore"
+        ]
+        let payload = String(decoding: try JSONSerialization.data(withJSONObject: json), as: UTF8.self)
+        try history.execute("""
+            INSERT INTO thread_items VALUES ('\(first)','a',11,\(Self.clock * 1000),NULL,NULL,
+            'fileChange','\(payload.replacingOccurrences(of: "'", with: "''"))',11)
+            """)
+        let result = try await activity([main])
+        XCTAssertEqual(result.matches(main.target).first?.link.files.map(\.path), ["new", "original", "second"])
+    }
+}

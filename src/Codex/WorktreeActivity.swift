@@ -35,15 +35,7 @@ enum WorktreeActivity {
                 (try MetadataDatabase.text(row, 0), try MetadataDatabase.text(row, 1))
             }
         guard candidates.count > 1 else { return 0 }
-        let names = try FileManager.default.contentsOfDirectory(atPath: home.path)
-            .filter { $0.hasPrefix("thread_history_") && $0.hasSuffix(".sqlite") }
-        guard names == ["thread_history_1.sqlite"] else { throw CodexReadError.incompatible }
-        let url = home.appendingPathComponent(names[0])
-        let history = try MetadataDatabase(url: url, identity: DatabaseIdentity(url: url))
-        try history.validate(table: "thread_turns", columns: ["thread_id", "turn_id", "status",
-            "started_at", "completed_at", "rollout_ordinal", "rollout_end_ordinal"])
-        try history.validate(table: "thread_items", columns: ["thread_id", "turn_id",
-            "updated_at_ordinal", "created_at_ms", "started_at_ms", "completed_at_ms"])
+        let (history, url) = try openHistory(home)
         let initial = try history.version()
         let timestamp = Int64(now.timeIntervalSince1970 * 1_000)
         var active = Set<String>()
@@ -64,8 +56,21 @@ enum WorktreeActivity {
         return active.count
     }
 
+    static func openHistory(_ home: URL) throws -> (MetadataDatabase, URL) {
+        let names = try FileManager.default.contentsOfDirectory(atPath: home.path)
+            .filter { $0.hasPrefix("thread_history_") && $0.hasSuffix(".sqlite") }
+        guard names == ["thread_history_1.sqlite"] else { throw CodexReadError.incompatible }
+        let url = home.appendingPathComponent(names[0])
+        let history = try MetadataDatabase(url: url, identity: DatabaseIdentity(url: url))
+        try history.validate(table: "thread_turns", columns: ["thread_id", "turn_id", "status",
+            "started_at", "completed_at", "rollout_ordinal", "rollout_end_ordinal"])
+        try history.validate(table: "thread_items", columns: ["thread_id", "turn_id",
+            "updated_at_ordinal", "created_at_ms", "started_at_ms", "completed_at_ms"])
+        return (history, url)
+    }
+
     /// Filter only after taking the latest turn. An older unfinished row can never win.
-    private static func running(_ id: String, history: MetadataDatabase, now: Int64) throws -> Bool {
+    static func running(_ id: String, history: MetadataDatabase, now: Int64) throws -> Bool {
         let turns = try history.rows("""
             SELECT turn_id, started_at FROM (
               SELECT turn_id, status, started_at, completed_at, rollout_end_ordinal

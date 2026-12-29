@@ -8,17 +8,27 @@ struct DesktopReading: Sendable {
 }
 
 protocol DesktopReadingSource: Sendable {
+    func makeActivityReader() -> CodexAdapter?
     func sample(force: Bool, verifyTitle: Bool) async -> DesktopReading
     func workingSessions(in tree: Worktree, anchor: LocalSession, bindings: [SessionBinding]) async throws -> Int
 }
 
+extension DesktopReadingSource {
+    func makeActivityReader() -> CodexAdapter? { nil }
+}
+
 actor DesktopReader: DesktopReadingSource {
+    private let home: URL
+    // Historical scans have their own actor and connection so focus sampling stays responsive.
+    nonisolated func makeActivityReader() -> CodexAdapter? { CodexAdapter(home: home) }
+
     private let metadata: CodexAdapter
     private let windows = CodexWindow()
     private var foreground = false
     private let windowOverride: WindowEvidence?
 
     init(home: URL, windowOverride: WindowEvidence? = nil) {
+        self.home = home
         metadata = CodexAdapter(home: home)
         self.windowOverride = windowOverride
     }

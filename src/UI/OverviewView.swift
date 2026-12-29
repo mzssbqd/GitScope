@@ -10,7 +10,8 @@ enum RepositoryFilter: String, CaseIterable {
 final class BrowserState {
     static let sidebarSplitWidth: CGFloat = 952
     var history = HistoryReader()
-    var page: DetailPage = .changes
+    let board = ActivityBoard()
+    var page: DetailPage = .worktrees
     var search = ""
     var filter: RepositoryFilter = .all
     var collapsedRepositories = Set<String>()
@@ -26,6 +27,7 @@ final class BrowserState {
         automaticTree = nil
         self.page = page
         if model.browsing != tree {
+            board.clear()
             fileQuery = ""
             history.clear()
             cachedPatch = false
@@ -33,6 +35,25 @@ final class BrowserState {
             compactDetail = false
         }
         model.browse(tree)
+    }
+
+    func showFileHistory(_ path: Data, snapshot: GitSnapshot) {
+        let target = ActivityTarget(tree: snapshot.tree, branch: ActivityBranch(snapshot.branch))
+        guard let match = board.activity.matches(target, file: path).first else { return }
+        board.show(match.session.id, on: target, file: path)
+        page = .sessions
+    }
+
+    func openChange(_ path: Data, in target: ActivityTarget, model: ScopeModel) {
+        let tree = target.tree
+        guard model.errors[tree] == nil, let snapshot = model.snapshots[tree],
+              target.branch == ActivityBranch(snapshot.branch), snapshot.files.contains(where: { $0.id == path }),
+              model.library.allows(tree) else { return }
+        select(tree, model: model)
+        fileQuery = ""
+        selectedFile = path
+        cachedPatch = false
+        compactDetail = true
     }
 
     /// Only an automatically displayed inspector follows subsequent session changes.
@@ -46,6 +67,7 @@ final class BrowserState {
             if model.browsing != nil {
                 model.browse(nil)
                 automaticTree = nil
+                board.clear()
                 history.clear()
             }
         }
@@ -104,7 +126,9 @@ struct OverviewView: View {
             if model.overviewVisible { browser.selectInitial(model) }
         }
         .onExitCommand {
-            if browser.history.selected != nil { browser.history.select(nil) }
+            if browser.page == .sessions && (browser.board.target != nil || !browser.board.search.isEmpty) {
+                browser.board.show()
+            } else if browser.history.selected != nil { browser.history.select(nil) }
             else if browser.compactDetail { browser.compactDetail = false }
             else if model.showingSidebar { model.showingSidebar = false }
             else { NSApp.keyWindow?.performClose(nil) }
@@ -115,87 +139,86 @@ struct OverviewView: View {
     }
 
     private func toolbar(width: CGFloat, narrow: Bool) -> some View {
-        ZStack {
-            HStack(spacing: 0) {
-                Button { model.showingSidebar.toggle() } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(model.showingSidebar ? Ink.accent : Ink.muted)
-                        if let tree = model.browsing {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tree.displayName).font(.system(size: 16, weight: .semibold))
-                                HStack(spacing: 5) {
-                                    Image(systemName: tree.isBare ? "archivebox" : "arrow.triangle.branch")
-                                    Text(model.snapshots[tree]?.branchLabel ?? tree.kind)
-                                }.font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.muted)
-                            }.lineLimit(1).truncationMode(.middle)
-                        } else {
-                            Text("仓库").font(.system(size: 16, weight: .semibold))
-                        }
-                    }.frame(maxWidth: max(120, width / 2 - 256), alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).keyboardShortcut("s", modifiers: [.command, .control])
-                .help("展开或收起仓库列表 ⌃⌘S" + (model.browsing.map { "\n" + $0.root } ?? ""))
-                .accessibilityLabel("仓库列表")
-                .contextMenu {
-                    Button("添加项目…", action: actions.selectFolder)
+        let compact = width < 920
+        return HStack(spacing: 12) {
+            Button { model.showingSidebar.toggle() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(model.showingSidebar ? Ink.accent : Ink.muted)
                     if let tree = model.browsing {
-                        Button("在 Finder 中显示") { SystemAction.reveal(tree.root) }
-                        Button("复制完整路径") { SystemAction.copy(tree.root) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(tree.displayName).font(.system(size: 15, weight: .semibold))
+                            HStack(spacing: 4) {
+                                Image(systemName: tree.isBare ? "archivebox" : "arrow.triangle.branch")
+                                Text(model.snapshots[tree]?.branchLabel ?? tree.kind)
+                            }.font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                        }.lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text("GitScope").font(.system(size: 17, weight: .bold, design: .rounded))
                     }
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).keyboardShortcut("s", modifiers: [.command, .control])
+            .help("展开或收起仓库 ⌃⌘S" + (model.browsing.map { "\n" + $0.root } ?? ""))
+            .accessibilityLabel("仓库列表")
+            .contextMenu {
+                Button("添加项目…", action: actions.selectFolder)
+                if let tree = model.browsing {
+                    Button("在 Finder 中显示") { SystemAction.reveal(tree.root) }
+                    Button("复制完整路径") { SystemAction.copy(tree.root) }
                 }
-                Spacer()
-                HStack(spacing: 7) {
-                    if let tree = model.browsing {
-                        if model.loading.contains(tree) { ProgressView().controlSize(.small) }
-                        let pinned = model.library.pinned == tree
-                        IconButton(pinned ? "取消固定并恢复跟随" : "固定此工作树", pinned ? "pin.fill" : "pin") {
-                            if pinned { model.unpin() } else { model.pin(tree) }
-                        }.foregroundStyle(pinned ? Ink.accent : Ink.main).disabled(!pinned && model.errors[tree] != nil)
-                    }
-                    IconButton("刷新 ⌘R", "arrow.clockwise") {
-                        if browser.page == .history { browser.history.refresh(allLocal: browser.history.allLocal) }
-                        model.poll(refresh: true)
-                        model.refreshOverview(force: true)
-                    }.keyboardShortcut("r")
-                    IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
-                }
-            }.padding(.leading, 88).padding(.trailing, 15)
+            }
             if let tree = model.browsing {
-                HStack(spacing: 8) {
+                HStack(spacing: 2) {
                     ForEach(DetailPage.allCases, id: \.self) { page in
                         let current = browser.page == page && !(narrow && model.showingSidebar)
+                        let changes = page == .changes ? model.overviewStatus(tree)?.fileCount ?? 0 : 0
+                        let count = page == .sessions ? browser.board.activity.sessions.count : changes
                         Button {
                             if narrow { model.showingSidebar = false }
+                            if page == .sessions { browser.board.show() }
                             browser.page = page
                             browser.compactDetail = false
                         } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: page.icon).font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(current ? Ink.main : Ink.muted)
+                            HStack(spacing: 6) {
+                                Image(systemName: page.icon).font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(page == .sessions ? Ink.violet : current ? Ink.accent : Ink.muted)
                                 Text(page.label)
-                                if page == .changes, let count = model.overviewStatus(tree)?.fileCount, count > 0 {
-                                    Text(count > 999 ? "999+" : String(count))
-                                        .font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                                        .foregroundStyle((model.snapshots[tree]?.conflicts ?? 0) > 0 ? Ink.red : Ink.main)
-                                        .padding(.horizontal, 5).frame(minWidth: 19, minHeight: 19)
-                                        .background(Ink.inset, in: RoundedRectangle(cornerRadius: 5))
+                                if !compact && count > 0 {
+                                    Metric(value: count, tone: page == .sessions ? Ink.violet :
+                                           (model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
                                 }
                             }
-                            .font(.system(size: 14, weight: current ? .semibold : .medium))
+                            .font(.system(size: 13, weight: current ? .semibold : .medium))
                             .foregroundStyle(current ? Ink.main : Ink.muted)
-                            .padding(.horizontal, narrow ? 8 : 12).frame(height: 56)
-                            .overlay(alignment: .bottom) {
-                                if current { Capsule().fill(Ink.main).frame(height: 2) }
-                            }
-                            .contentShape(Rectangle())
+                            .padding(.horizontal, compact ? 9 : 13).frame(height: 32)
+                            .background {
+                                if current {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Ink.paper).shadow(color: .black.opacity(0.09), radius: 2, y: 1)
+                                }
+                            }.contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
                     }
-                }
+                }.fixedSize().padding(3).background(Ink.inset, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
-        }.frame(height: 56).background(Ink.paper)
+            HStack(spacing: 4) {
+                if let tree = model.browsing {
+                    if model.loading.contains(tree) { ProgressView().controlSize(.small) }
+                    let pinned = model.library.pinned == tree
+                    IconButton(pinned ? "取消固定并恢复跟随" : "固定此工作树", pinned ? "pin.fill" : "pin") {
+                        if pinned { model.unpin() } else { model.pin(tree) }
+                    }.foregroundStyle(pinned ? Ink.accent : Ink.muted).disabled(!pinned && model.errors[tree] != nil)
+                }
+                IconButton("刷新 ⌘R", "arrow.clockwise") {
+                    if browser.page == .history { browser.history.refresh(allLocal: browser.history.allLocal) }
+                    model.poll(refresh: true)
+                    model.refreshOverview(force: true)
+                }.keyboardShortcut("r")
+                IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
+            }.foregroundStyle(Ink.muted).frame(maxWidth: .infinity, alignment: .trailing)
+        }.padding(.leading, 86).padding(.trailing, 16).frame(height: 60).background(Ink.paper)
     }
 
     private var workspace: some View {
@@ -227,8 +250,8 @@ struct OverviewView: View {
             Button { browser.sessionPanel = true } label: {
                 HStack(spacing: 7) {
                     let uncertain = model.focus.phase == .choice || model.focus.phase == .unavailable
-                    let tone = uncertain ? Ink.gold : Ink.main
-                    Image(systemName: model.focus.symbol).font(.system(size: 14, weight: .medium))
+                    let tone = uncertain ? Ink.gold : Ink.violet
+                    Image(systemName: model.focus.session != nil && !uncertain ? "sparkles" : model.focus.symbol).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(tone)
                     Text(model.focus.shortTitle).fontWeight(.semibold).foregroundStyle(tone).fixedSize()
                     if let detail = model.focus.session?.name ?? model.focus.targets.first?.displayName {
@@ -244,12 +267,14 @@ struct OverviewView: View {
             Spacer(minLength: 0)
             if let tree = model.browsing, let snapshot = model.snapshots[tree] {
                 if model.errors[tree] == nil {
-                    if snapshot.stash > 0 { Text("贮藏 \(snapshot.stash)").fixedSize() }
+                    if snapshot.stash > 0 {
+                        Label("\(snapshot.stash)", systemImage: "archivebox").fixedSize().help("贮藏")
+                    }
                     if !tree.isBare { UpstreamLine(value: snapshot.upstream).frame(maxWidth: 260, alignment: .trailing) }
                 }
                 RelativeRead(date: snapshot.readAt).fixedSize()
             }
-        }.font(.system(size: 12.5)).foregroundStyle(Ink.muted).padding(.horizontal, 18).frame(height: 35)
+        }.font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 18).frame(height: 33).background(Ink.paper)
     }
 
     @ViewBuilder private var welcome: some View {
@@ -283,7 +308,6 @@ struct OverviewView: View {
                         Button("重新识别") { model.poll(refresh: true) }.buttonStyle(ScopeButtonStyle())
                     }
                 }
-                Text("可选 Git 仓库或包含多个仓库的父目录").font(.callout).foregroundStyle(Ink.muted)
             }.padding(26)
         }
     }
@@ -297,15 +321,21 @@ struct OverviewView: View {
                     Button("重试") { model.request(tree, priority: true) }.buttonStyle(ScopeButtonStyle())
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let snapshot = model.snapshots[tree] {
-                switch browser.page {
-                case .changes:
-                    FileChangesView(snapshot: snapshot, browser: browser, git: model.git, preferences: model.preferences).id(tree.id)
-                case .history:
-                    HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history)
-                        .id(ObjectIdentifier(browser.history)).id(tree.id + (snapshot.head ?? ""))
-                case .worktrees:
-                    RelatedTreesView(model: model, snapshot: snapshot, browser: browser).id(tree.id)
-                }
+                let request = ActivityBoard.Request(snapshot: snapshot, model: model)
+                VStack(spacing: 0) {
+                    switch browser.page {
+                    case .changes:
+                        FileChangesView(snapshot: snapshot, browser: browser, git: model.git, preferences: model.preferences)
+                            .id(tree.id)
+                    case .history:
+                        HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history)
+                            .id(ObjectIdentifier(browser.history)).id(tree.id + (snapshot.head ?? ""))
+                    case .worktrees:
+                        RelatedTreesView(model: model, snapshot: snapshot, browser: browser).id(tree.id)
+                    case .sessions:
+                        SessionActivityView(model: model, browser: browser, board: browser.board).id(tree.id)
+                    }
+                }.task(id: request) { await browser.board.observe(request, model: model) }
             } else {
                 ProgressView("正在读取工作树…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -316,6 +346,7 @@ struct OverviewView: View {
 extension DetailPage {
     var label: String {
         switch self {
+        case .sessions: "AI 会话"
         case .changes: "改动"
         case .history: "提交图"
         case .worktrees: "工作树"
@@ -323,6 +354,7 @@ extension DetailPage {
     }
     var icon: String {
         switch self {
+        case .sessions: "sparkles"
         case .changes: "doc.text"
         case .history: "point.topleft.down.to.point.bottomright.curvepath"
         case .worktrees: "arrow.triangle.branch"
@@ -339,32 +371,23 @@ struct ProjectSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("仓库").font(.system(size: 16, weight: .semibold))
+                Text("仓库").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if model.scanning { ProgressView().controlSize(.small).frame(width: 30) }
                 else {
-                    Button(action: actions.selectFolder) {
-                        Label("添加项目", systemImage: "plus").font(.system(size: 13, weight: .medium))
-                    }.buttonStyle(.plain).keyboardShortcut("o").foregroundStyle(Ink.accent)
+                    IconButton("添加项目 ⌘O", "plus", action: actions.selectFolder)
+                        .keyboardShortcut("o").foregroundStyle(Ink.accent)
                 }
-                IconButton("收起列表", "xmark") { model.showingSidebar = false }
-                    .foregroundStyle(Ink.muted)
-            }.frame(height: 53).padding(.leading, 18).padding(.trailing, 10)
-            ScopeSearch(placeholder: "搜索仓库、路径或分支", query: $browser.search).padding(.horizontal, 13)
-            HStack(spacing: 0) {
+            }.frame(height: 48).padding(.leading, 18).padding(.trailing, 12)
+            ScopeSearch(placeholder: "搜索仓库或分支", query: $browser.search).padding(.horizontal, 13)
+            HStack(spacing: 1) {
                 ForEach(RepositoryFilter.allCases, id: \.self) { option in
-                    let current = browser.filter == option
-                    Button { browser.filter = option } label: {
-                        Text(option.rawValue).font(.system(size: 13.5, weight: current ? .semibold : .medium))
-                            .foregroundStyle(current ? Ink.main : Ink.muted)
-                            .frame(maxWidth: .infinity).frame(height: 42).contentShape(Rectangle())
-                            .overlay(alignment: .bottom) {
-                                if current { Capsule().fill(Ink.main).frame(width: 40, height: 2) }
-                            }
-                    }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
+                    ScopeChoice(label: option.rawValue, selected: option == browser.filter) {
+                        browser.filter = option
+                    }
                 }
-            }.padding(.horizontal, 8)
-            Hairline()
+            }.padding(3).background(Ink.edge.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                .padding(.horizontal, 13).padding(.vertical, 11)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     let groups = model.groups
@@ -380,9 +403,11 @@ struct ProjectSidebar: View {
                                 HStack(spacing: 7) {
                                     Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                                         .font(.system(size: 11, weight: .semibold)).frame(width: 12)
-                                    Text(group.name.singleLine).font(.system(size: 14, weight: .semibold))
+                                    Image(systemName: "folder.fill")
+                                        .foregroundStyle(Ink.subtle).font(.system(size: 13))
+                                    Text(group.name.singleLine).font(.system(size: 13.5, weight: .semibold))
                                         .lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.main)
-                                    Text("\(group.trees.count)").font(Ink.caption).monospacedDigit()
+                                    Text("\(group.trees.count)").font(.system(size: 11.5)).monospacedDigit()
                                     Spacer(minLength: 0)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain).help(group.directory)
@@ -392,7 +417,7 @@ struct ProjectSidebar: View {
                                     .help("工作树列表未更新 · " + warning)
                             }
                             if !group.projects.isEmpty { options(group.projects) }
-                        }.foregroundStyle(Ink.muted).padding(.horizontal, 10).frame(height: 36)
+                        }.foregroundStyle(Ink.muted).padding(.horizontal, 10).frame(height: 35).padding(.top, 5)
                         if !collapsed {
                             ForEach(group.trees) { tree in
                                 SidebarTree(model: model, browser: browser, tree: tree,
@@ -410,7 +435,7 @@ struct ProjectSidebar: View {
                             }
                         }.frame(maxWidth: .infinity).padding(.top, 40).foregroundStyle(Ink.muted)
                     }
-                }.padding(.horizontal, 8).padding(.bottom, 15)
+                }.padding(.horizontal, 10).padding(.bottom, 15)
             }
         }
     }
@@ -480,51 +505,50 @@ private struct SidebarTree: View {
         let summary = model.overviewStatus(tree)
         let selected = model.browsing == tree
         let pinned = model.library.pinned == tree
-        Button { select(browser.page) } label: {
-            HStack(spacing: 11) {
-                RepositoryIcon(tree: tree, side: 24)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text(label).font(.system(size: 15.5, weight: .semibold))
+        let focused = model.focus.targets.contains(tree)
+        let tone = selected ? Ink.accent : Ink.muted
+        let branch = summary?.branchLabel ?? (model.errors[tree] != nil ? "读取失败" : label)
+        return Button { select(browser.page) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: tree.isBare ? "archivebox" : tree.isLinked ? "arrow.triangle.branch" : "house")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 19).foregroundStyle(tone)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(branch).font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Ink.accent : Ink.main)
                             .lineLimit(1).truncationMode(.middle)
-                        if pinned { Image(systemName: "pin.fill").font(.system(size: 12)) }
-                        else if model.focus.targets.contains(tree) {
-                            Text(model.focus.mode.rawValue).font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Ink.accent).fixedSize()
+                        if pinned { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(tone) }
+                        else if focused {
+                            Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Ink.violet).help(model.focus.shortTitle)
                         } else if model.focus.candidates.contains(tree) {
-                            Text("待确认").font(.system(size: 11)).foregroundStyle(Ink.gold).fixedSize()
+                            Image(systemName: "questionmark.circle").foregroundStyle(Ink.gold).help("待确认")
                         }
-                        Spacer(minLength: 0)
-                        if model.errors[tree] != nil {
-                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Ink.red)
-                        } else if let summary {
-                            if summary.fileCount > 0 {
-                                let color = summary.conflicts > 0 ? Ink.red : Ink.accent
-                                Text(summary.conflicts > 0 ? "!\(summary.conflicts)" : "\(summary.fileCount)")
-                                    .font(.system(size: 12, weight: .bold, design: .rounded)).fixedSize()
-                                    .foregroundStyle(color)
-                                    .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
-                                    .background(color.opacity(0.1), in: Capsule())
-                            } else if !summary.isBare {
-                                Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Ink.green)
-                            }
-                        } else if model.loading.contains(tree) { ProgressView().controlSize(.mini) }
-                    }.frame(height: 20)
-                    HStack(spacing: 4) {
-                        Image(systemName: tree.isBare ? "archivebox" : "arrow.triangle.branch").font(.system(size: 12))
-                        Text(summary?.branchLabel ?? (model.errors[tree] != nil ? "读取失败" : tree.kind))
-                            .font(.system(size: 13.5)).lineLimit(1).truncationMode(.middle)
-                    }.foregroundStyle(Ink.muted)
+                    }
+                    if summary != nil {
+                        Text(label).font(.system(size: 11.5)).foregroundStyle(Ink.subtle)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, 10).frame(height: 58).foregroundStyle(Ink.main)
-                .background(selected ? Ink.selected : hovered ? Ink.inset : .clear,
+                if model.errors[tree] != nil {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Ink.red)
+                } else if let summary, summary.fileCount > 0 {
+                    if summary.conflicts > 0 {
+                        Label("\(summary.conflicts)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.red)
+                    } else { Metric(value: summary.fileCount, tone: Ink.accent) }
+                } else if model.loading.contains(tree) && summary == nil { ProgressView().controlSize(.mini) }
+            }.padding(.horizontal, 11).frame(height: 49)
+                .background(selected ? Ink.selected : hovered ? Ink.paper.opacity(0.8) : .clear,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
-        .help(tree.root + "\n" + (model.errors[tree] ?? summary?.headline ?? tree.kind))
+        .help(branch + "\n" + tree.root + "\n" + (model.errors[tree] ?? summary?.headline ?? tree.kind))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
+            Button("查看工作树") { select(.worktrees) }
+            Button("AI 会话") { select(.sessions) }
             Button("查看改动") { select(.changes) }
             Button("查看历史") { select(.history) }
             Button("在 Finder 中显示") { SystemAction.reveal(tree.root) }
@@ -536,6 +560,7 @@ private struct SidebarTree: View {
     }
     private func select(_ page: DetailPage) {
         browser.select(tree, model: model, page: page)
+        if page == .sessions { browser.board.showCheckout(tree) }
         if dismissOnPick { model.showingSidebar = false }
     }
 }
