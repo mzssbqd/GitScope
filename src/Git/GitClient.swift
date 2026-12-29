@@ -89,19 +89,6 @@ struct GitClient: Sendable {
         return try GitParser.worktrees(result.bytes)
     }
 
-    func branchTimeline(_ tree: Worktree, listing: TreeListing) async throws -> BranchTimeline {
-        guard let head = listing.head, !tree.isBare, !listing.prunable,
-              WorkspaceScope.stablePath(listing.path) == tree.root else { return BranchTimeline() }
-        try await verify(tree)
-        let result = try await GitProcess.run(in: tree.root, tree: tree, [
-            "reflog", "show", "--max-count=1024", "--date=unix", "--format=%H%x00%gD%x00%gs",
-            "--no-show-signature", "--no-decorate", "--no-notes", "--no-color", "-z", "HEAD", "--"
-        ], limit: 1024 * 1024)
-        try checkIdentity(tree)
-        guard result.diagnostics.isEmpty else { return BranchTimeline() }
-        return BranchTimeline(log: result.bytes, head: head, current: ActivityBranch(listing.branch))
-    }
-
     func snapshot(_ tree: Worktree) async throws -> GitSnapshot {
         try await verify(tree)
         if tree.isBare {

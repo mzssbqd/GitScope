@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let loginLaunch = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
             == OSType(keyAELaunchedAsLogInItem)
         if !loginLaunch && !CommandLine.arguments.contains("--background") {
-            openOverview(nil, page: .worktrees)
+            openOverview(nil, page: .history)
         }
         if CommandLine.arguments.contains("--report-presence") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.reportPresence() }
@@ -387,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let key = model.focus.session?.key
         let fromMenu = popover.isShown
         popover.performClose(nil)
-        if !choosing { openOverview(nil, page: .changes) }
+        if !choosing { openOverview(nil, page: model.overviewVisible ? browser.page : .history) }
         if !verification { NSApp.activate() }
         SystemAction.folder(title: choosing ? "为当前会话添加工作树" : "选择仓库或项目父目录") { [weak self] path in
             guard let self else { return }
@@ -433,7 +433,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         releaseOverview?.cancel()
         popover.performClose(nil)
         browser.page = page
-        if page == .sessions { browser.board.show() }
         if let target {
             if let width = overviewWindow?.contentView?.bounds.width, width < BrowserState.sidebarSplitWidth {
                 model.showingSidebar = false
@@ -518,7 +517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if window === overviewWindow {
             model.setOverviewVisible(false)
             browser.history.clear()
-            browser.board.clear()
+            browser.page = .history
             browser.sessionPanel = false
             releaseOverview?.cancel()
             releaseOverview = afterClose { [weak self] in

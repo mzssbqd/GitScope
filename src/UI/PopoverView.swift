@@ -1,10 +1,9 @@
 import SwiftUI
 
 enum DetailPage: String, CaseIterable {
+    case history = "提交图"
     case worktrees = "工作树"
-    case sessions = "AI 会话"
-    case changes = "文件改动"
-    case history = "提交历史"
+    case changes = "改动"
 }
 
 enum MenuPreview {
@@ -153,7 +152,7 @@ struct PopoverView: View {
         let hint = concurrent.map { "检测到 \($0) 个正在执行任务的会话共用此工作树，请留意同时修改同一文件的风险。\n" } ?? ""
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Button { actions.overview(tree, .changes) } label: {
+                Button { actions.overview(tree, .history) } label: {
                     Text(tree.displayName).font(.system(size: 23, weight: .bold))
                         .lineLimit(1).truncationMode(.middle)
                 }.buttonStyle(.plain).help(tree.root + "\n" + model.focus.reason)
@@ -251,7 +250,7 @@ struct PopoverView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(model.focus.targets) { tree in
                         HStack(spacing: 4) {
-                            Button { actions.overview(tree, .changes) } label: {
+                            Button { actions.overview(tree, .history) } label: {
                                 TreeSnippet(model: model, tree: tree, relativeTo: model.focus.session?.cwd,
                                             focused: true).frame(height: 55).padding(.horizontal, 9)
                                     .contentShape(Rectangle())
@@ -281,17 +280,10 @@ struct PopoverView: View {
 
     private var footer: some View {
         HStack(spacing: 7) {
-            Button { actions.overview(nil, .changes) } label: {
+            Button { actions.overview(nil, .history) } label: {
                 Label("全部仓库", systemImage: "sidebar.left")
                     .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main)
             }.buttonStyle(.plain).keyboardShortcut("1").help("全部仓库 ⌘1")
-            if let tree = single, model.focusedSnapshot(tree) != nil, !tree.isBare {
-                Hairline(vertical: true).frame(height: 15)
-                Button { actions.overview(tree, .sessions) } label: {
-                    Label("AI 会话", systemImage: "sparkles").font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Ink.violet)
-                }.buttonStyle(.plain).help("查看各分支的 Codex 会话与编辑记录")
-            }
             Spacer(minLength: 0)
             if let tree = single, let snapshot = model.focusedSnapshot(tree) {
                 RelativeRead(date: snapshot.readAt).font(.system(size: 12)).foregroundStyle(Ink.muted)

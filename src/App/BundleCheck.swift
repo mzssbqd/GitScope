@@ -95,30 +95,6 @@ final class BundleCheck {
                     model.preferences.readingSize = .normal
                     testDefaults.removeObject(forKey: "readingSize")
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
-                case "sessions": app.openOverview(model.focus.targets.first, page: .sessions)
-                case "session-branch":
-                    guard let checkout = app.browser.board.checkouts.first(where: { $0.tree == model.browsing })
-                    else { throw CocoaError(.coderInvalidValue) }
-                    app.browser.board.show(on: checkout.target)
-                    app.browser.page = .sessions
-                case "session-sibling":
-                    guard let checkout = app.browser.board.checkouts.first(where: { $0.tree != model.browsing })
-                    else { throw CocoaError(.coderInvalidValue) }
-                    app.browser.select(checkout.tree, model: model, page: .sessions)
-                    app.browser.board.showCheckout(checkout.tree)
-                case "session-files": app.browser.board.filter = .edited
-                case "session-running": app.browser.board.filter = .running
-                case "session-search": app.browser.board.search = "Timeline.swift"
-                case "session-reset": app.browser.board.show()
-                case "session-open-file":
-                    guard let tree = model.browsing, let entry = app.browser.board.filtered.first,
-                          let link = entry.links.first(where: { $0.target.tree == tree }),
-                          let file = link.files.first else { throw CocoaError(.coderInvalidValue) }
-                    app.browser.openChange(file.id, in: link.target, model: model)
-                case "session-file-history":
-                    guard let tree = model.browsing, let id = app.browser.selectedFile,
-                          let snapshot = model.snapshots[tree] else { throw CocoaError(.coderInvalidValue) }
-                    app.browser.showFileHistory(id, snapshot: snapshot)
                 case "settings": model.settingsPage = 0; app.openSettings()
                 case "press-menu", "press-dock":
                     let label = line == "press-menu" ? "在菜单栏显示" : "在扩展坞显示"
@@ -273,7 +249,7 @@ final class BundleCheck {
                     output["rss"] = Double(info.resident_size) / 1_048_576
                     output["residentPeak"] = Double(info.resident_size_peak) / 1_048_576
                     output["historyRows"] = app.browser.history.rows.count
-                    output["activityRetained"] = app.browser.board.activity.sessions.count
+                    output["activityRetained"] = app.browser.board.editors.values.reduce(0) { $0 + $1.count }
                     output["overviewRetained"] = app.overviewWindow != nil
                     output["settingsRetained"] = app.settingsWindow != nil
                     output["menuRetained"] = app.popover.contentViewController != nil
@@ -311,6 +287,7 @@ final class BundleCheck {
                 output["dockActive"] = NSApp.activationPolicy() == .regular
                 output["pinned"] = model.library.pinned != nil
                 output["concurrentSessions"] = model.concurrentSessionCount ?? 0
+                output["page"] = app.browser.page.rawValue
                 output["browsing"] = model.browsing?.name ?? ""
                 output["manual"] = app.browser.inspectingManually(model)
                 output["sidebar"] = model.showingSidebar
@@ -339,14 +316,10 @@ final class BundleCheck {
                     let board = app.browser.board
                     output["activityBusy"] = board.loading
                     output["activityError"] = board.inventoryError != nil || board.sessionError != nil
-                    output["activityHistory"] = board.activity.historyAvailable
-                    output["activitySessions"] = board.filtered.count
-                    output["activityCheckouts"] = board.checkouts.count
-                    output["activitySelectedBranch"] = board.target?.branch.label ?? ""
-                    output["activityCurrentBranches"] = board.checkouts.map { $0.target.branch.label }
-                    output["activityFiles"] = board.filtered.map(\.fileCount)
-                    output["activityRunning"] = board.filtered.filter(\.running).count
-                    output["activityBranches"] = board.filtered.map { $0.links.map { $0.target.branch.label } }
+                    output["worktreeBranches"] = board.listings.map { $0.branch ?? "HEAD" }
+                    output["worktreeEditors"] = board.listings.map { row in
+                        board.tree(for: row).flatMap { board.editors[$0]?.map(\.name) } ?? []
+                    }
                     let graph = app.browser.history
                     output["commits"] = graph.rows.count
                     output["allBranches"] = graph.allLocal

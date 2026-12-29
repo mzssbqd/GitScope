@@ -286,30 +286,20 @@ final class ScopeModelTests: XCTestCase {
         XCTAssertTrue(model.focus.targets.isEmpty)
     }
 
-    func testSessionDiffValidatesBranchAndPathBeforeChangingPages() throws {
-        let (model, _, _, _, tree, _) = try fixture()
+    func testBrowserOpensCommitGraphAndKeepsExplicitFileNavigation() throws {
+        let (model, _, _, _, tree, other) = try fixture()
         defer { model.stop() }
         let browser = BrowserState()
-        let path = Data("Sources/Main.swift".utf8)
-        let file = FileChange(rawPath: path, index: ".", working: "M")
-        model.snapshots[tree] = GitSnapshot(tree: tree, branch: "main", head: nil, upstream: .none,
-                                            files: [file], stash: 0, commits: [])
-        let current = ActivityTarget(tree: tree, branch: .named("main"))
-        browser.page = .sessions
-        browser.openChange(path, in: ActivityTarget(tree: tree, branch: .named("old")), model: model)
-        browser.openChange(Data("Tests/Main.swift".utf8), in: current, model: model)
-        XCTAssertEqual(browser.page, .sessions)
-        XCTAssertNil(browser.selectedFile)
-        model.errors[tree] = "unavailable"
-        browser.openChange(path, in: current, model: model)
-        XCTAssertEqual(browser.page, .sessions)
-        model.errors[tree] = nil
-        browser.fileQuery = "other"
-        browser.openChange(path, in: current, model: model)
-        XCTAssertEqual(browser.page, .changes)
+        XCTAssertEqual(DetailPage.allCases, [.history, .worktrees, .changes])
+        XCTAssertEqual(browser.page, .history)
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [tree])
+        browser.selectInitial(model)
         XCTAssertEqual(model.browsing, tree)
-        XCTAssertEqual(browser.selectedFile, path)
-        XCTAssertTrue(browser.fileQuery.isEmpty)
+        XCTAssertEqual(browser.page, .history)
+        browser.select(other, model: model, page: .changes)
+        XCTAssertEqual(browser.page, .changes)
+        browser.select(tree, model: model)
+        XCTAssertEqual(browser.page, .history)
     }
 
     func testBrowserDoesNotGuessAmbiguousSessionOrOverrideUserInspection() throws {

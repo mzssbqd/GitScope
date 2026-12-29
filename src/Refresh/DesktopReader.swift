@@ -19,7 +19,7 @@ extension DesktopReadingSource {
 
 actor DesktopReader: DesktopReadingSource {
     private let home: URL
-    // Historical scans have their own actor and connection so focus sampling stays responsive.
+    // Worktree activity has a separate connection so focus sampling stays responsive.
     nonisolated func makeActivityReader() -> CodexAdapter? { CodexAdapter(home: home) }
 
     private let metadata: CodexAdapter

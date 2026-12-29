@@ -917,41 +917,6 @@ extension GitParserTests {
 }
 
 extension GitClientTests {
-    func testVerifiedCheckoutHasBoundedHeadTimeline() async throws {
-        try firstCommit()
-        let main = try await tree()
-        let rows = try await client.worktrees(main)
-        let listing = try XCTUnwrap(rows.first)
-        let time = Int64(Date().timeIntervalSince1970) * 1000
-        let timeline = try await client.branchTimeline(main, listing: listing)
-        XCTAssertEqual(timeline.branch(at: time), .named("main"))
-        XCTAssertEqual(timeline.branch(at: time - 60_000), .unknown)
-        try git("commit", "--allow-empty", "-qm", "advance")
-        let stale = try await client.branchTimeline(main, listing: listing)
-        XCTAssertEqual(stale.branch(at: time), .unknown)
-    }
-
-    func testTimelineTracksBranchRenamesAndDoesNotInventOldBranches() {
-        let hash = String(repeating: "a", count: 40)
-        func trace(_ messages: [(Int, String)]) -> BranchTimeline {
-            let log = messages.map { "\(hash)\0HEAD@{\($0.0)}\0\($0.1)\0" }.joined()
-            return BranchTimeline(log: Data(log.utf8), head: hash, current: .named("new"))
-        }
-        let timeline = trace([(900, "Branch: renamed refs/heads/feature/a to refs/heads/new"),
-                              (800, "checkout: moving from \(hash) to feature/a"),
-                              (650, "checkout: moving from trunk to \(hash)"), (300, "commit: first")])
-        XCTAssertEqual(timeline.branch(at: 925000), .named("new"))
-        XCTAssertEqual(timeline.branch(at: 900001), .unknown)
-        XCTAssertEqual(timeline.branch(at: 875000), .named("feature/a"))
-        XCTAssertEqual(timeline.branch(at: 712000), .detached)
-        XCTAssertEqual(timeline.branch(at: 451000), .named("trunk"))
-        XCTAssertEqual(timeline.branch(at: 451000, through: 930000), .unknown)
-        XCTAssertEqual(timeline.branch(at: 150000), .unknown)
-        let broken = trace([(900, "rebase (finish): ..."), (700, "commit: older")])
-        XCTAssertEqual(broken.branch(at: 850000), .unknown)
-        XCTAssertEqual(trace([(900, ""), (1000, "")]).branch(at: 2100000), .unknown)
-    }
-
     func testActivityRechecksSiblingSwitchWithoutANewCommit() async throws {
         try firstCommit()
         let main = try await tree()

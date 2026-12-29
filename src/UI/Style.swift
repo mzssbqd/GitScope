@@ -35,7 +35,6 @@ enum Ink {
     static let graphite = Color(nsColor: .scope(0x242940))
     static let branch = Color(nsColor: .scope(0x087c5f, 0x53d6a6))
     static let indigo = Color(nsColor: .scope(0x5261dc, 0x8fa8ff))
-    static let glow = Color(nsColor: .scope(0x8956df, 0xbb90ff))
     static let success = Color(nsColor: .scope(0x0ca578, 0x54dfad))
     static let logoGreen = Color(nsColor: .scope(0x56d364))
     static let headline = Font.system(size: 21, weight: .bold, design: .rounded)
@@ -138,6 +137,31 @@ struct ScopeButtonStyle: ButtonStyle {
                 .opacity(pressed ? 0.66 : hovered ? 0.85 : 1)
                 .opacity(enabled ? 1 : 0.45).contentShape(Rectangle()).onHover { hovered = $0 }
         }
+    }
+}
+
+struct Metric: View {
+    let value: Int
+    var tone = Ink.muted
+    var body: some View {
+        Text(value.formatted(.number.grouping(.never)))
+            .font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+            .foregroundStyle(tone).padding(.horizontal, 6).frame(minWidth: 20, minHeight: 19)
+            .background(tone.opacity(0.10), in: Capsule()).fixedSize()
+    }
+}
+
+struct SymbolTile: View {
+    let symbol: String
+    let tone: Color
+    var side: CGFloat = 34
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: side * 0.48, weight: .semibold))
+            .foregroundStyle(tone).frame(width: side, height: side)
+            .background(tone.opacity(0.10), in: RoundedRectangle(cornerRadius: side * 0.3, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 

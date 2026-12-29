@@ -11,7 +11,11 @@ final class BrowserState {
     static let sidebarSplitWidth: CGFloat = 952
     var history = HistoryReader()
     let board = ActivityBoard()
-    var page: DetailPage = .worktrees
+    var page: DetailPage = .history {
+        didSet {
+            if oldValue == .worktrees && page != .worktrees { board.clear() }
+        }
+    }
     var search = ""
     var filter: RepositoryFilter = .all
     var collapsedRepositories = Set<String>()
@@ -23,7 +27,7 @@ final class BrowserState {
     var sessionPanel = false
     private var automaticTree: Worktree?
 
-    func select(_ tree: Worktree, model: ScopeModel, page: DetailPage = .changes) {
+    func select(_ tree: Worktree, model: ScopeModel, page: DetailPage = .history) {
         automaticTree = nil
         self.page = page
         if model.browsing != tree {
@@ -35,25 +39,6 @@ final class BrowserState {
             compactDetail = false
         }
         model.browse(tree)
-    }
-
-    func showFileHistory(_ path: Data, snapshot: GitSnapshot) {
-        let target = ActivityTarget(tree: snapshot.tree, branch: ActivityBranch(snapshot.branch))
-        guard let match = board.activity.matches(target, file: path).first else { return }
-        board.show(match.session.id, on: target, file: path)
-        page = .sessions
-    }
-
-    func openChange(_ path: Data, in target: ActivityTarget, model: ScopeModel) {
-        let tree = target.tree
-        guard model.errors[tree] == nil, let snapshot = model.snapshots[tree],
-              target.branch == ActivityBranch(snapshot.branch), snapshot.files.contains(where: { $0.id == path }),
-              model.library.allows(tree) else { return }
-        select(tree, model: model)
-        fileQuery = ""
-        selectedFile = path
-        cachedPatch = false
-        compactDetail = true
     }
 
     /// Only an automatically displayed inspector follows subsequent session changes.
@@ -126,10 +111,8 @@ struct OverviewView: View {
             if model.overviewVisible { browser.selectInitial(model) }
         }
         .onExitCommand {
-            if browser.page == .sessions && (browser.board.target != nil || !browser.board.search.isEmpty) {
-                browser.board.show()
-            } else if browser.history.selected != nil { browser.history.select(nil) }
-            else if browser.compactDetail { browser.compactDetail = false }
+            if browser.page == .history && browser.history.selected != nil { browser.history.select(nil) }
+            else if browser.page == .changes && browser.compactDetail { browser.compactDetail = false }
             else if model.showingSidebar { model.showingSidebar = false }
             else { NSApp.keyWindow?.performClose(nil) }
         }
@@ -173,21 +156,18 @@ struct OverviewView: View {
                 HStack(spacing: 2) {
                     ForEach(DetailPage.allCases, id: \.self) { page in
                         let current = browser.page == page && !(narrow && model.showingSidebar)
-                        let changes = page == .changes ? model.overviewStatus(tree)?.fileCount ?? 0 : 0
-                        let count = page == .sessions ? browser.board.activity.sessions.count : changes
+                        let count = page == .changes ? model.overviewStatus(tree)?.fileCount ?? 0 : 0
                         Button {
                             if narrow { model.showingSidebar = false }
-                            if page == .sessions { browser.board.show() }
                             browser.page = page
                             browser.compactDetail = false
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: page.icon).font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(page == .sessions ? Ink.violet : current ? Ink.accent : Ink.muted)
-                                Text(page.label)
+                                    .foregroundStyle(current ? Ink.accent : Ink.muted)
+                                Text(page.rawValue)
                                 if !compact && count > 0 {
-                                    Metric(value: count, tone: page == .sessions ? Ink.violet :
-                                           (model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
+                                    Metric(value: count, tone: (model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
                                 }
                             }
                             .font(.system(size: 13, weight: current ? .semibold : .medium))
@@ -321,21 +301,18 @@ struct OverviewView: View {
                     Button("重试") { model.request(tree, priority: true) }.buttonStyle(ScopeButtonStyle())
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let snapshot = model.snapshots[tree] {
-                let request = ActivityBoard.Request(snapshot: snapshot, model: model)
-                VStack(spacing: 0) {
-                    switch browser.page {
-                    case .changes:
-                        FileChangesView(snapshot: snapshot, browser: browser, git: model.git, preferences: model.preferences)
-                            .id(tree.id)
-                    case .history:
-                        HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history)
-                            .id(ObjectIdentifier(browser.history)).id(tree.id + (snapshot.head ?? ""))
-                    case .worktrees:
-                        RelatedTreesView(model: model, snapshot: snapshot, browser: browser).id(tree.id)
-                    case .sessions:
-                        SessionActivityView(model: model, browser: browser, board: browser.board).id(tree.id)
-                    }
-                }.task(id: request) { await browser.board.observe(request, model: model) }
+                switch browser.page {
+                case .history:
+                    HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history)
+                        .id(ObjectIdentifier(browser.history)).id(tree.id + (snapshot.head ?? ""))
+                case .worktrees:
+                    let request = ActivityBoard.Request(snapshot: snapshot, model: model)
+                    RelatedTreesView(model: model, snapshot: snapshot, browser: browser).id(tree.id)
+                        .task(id: request) { await browser.board.observe(request, model: model) }
+                case .changes:
+                    FileChangesView(snapshot: snapshot, browser: browser, git: model.git, preferences: model.preferences)
+                        .id(tree.id)
+                }
             } else {
                 ProgressView("正在读取工作树…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -344,17 +321,8 @@ struct OverviewView: View {
 }
 
 extension DetailPage {
-    var label: String {
-        switch self {
-        case .sessions: "AI 会话"
-        case .changes: "改动"
-        case .history: "提交图"
-        case .worktrees: "工作树"
-        }
-    }
     var icon: String {
         switch self {
-        case .sessions: "sparkles"
         case .changes: "doc.text"
         case .history: "point.topleft.down.to.point.bottomright.curvepath"
         case .worktrees: "arrow.triangle.branch"
@@ -547,10 +515,9 @@ private struct SidebarTree: View {
         .help(branch + "\n" + tree.root + "\n" + (model.errors[tree] ?? summary?.headline ?? tree.kind))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
+            Button("查看提交图") { select(.history) }
             Button("查看工作树") { select(.worktrees) }
-            Button("AI 会话") { select(.sessions) }
             Button("查看改动") { select(.changes) }
-            Button("查看历史") { select(.history) }
             Button("在 Finder 中显示") { SystemAction.reveal(tree.root) }
             Button("复制完整路径") { SystemAction.copy(tree.root) }
             Divider()
@@ -560,7 +527,6 @@ private struct SidebarTree: View {
     }
     private func select(_ page: DetailPage) {
         browser.select(tree, model: model, page: page)
-        if page == .sessions { browser.board.showCheckout(tree) }
         if dismissOnPick { model.showingSidebar = false }
     }
 }

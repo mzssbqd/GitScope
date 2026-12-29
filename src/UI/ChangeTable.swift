@@ -7,7 +7,6 @@ struct ChangeTable: NSViewRepresentable {
     let date: Date
     let term: String
     let selection: Data?
-    let edited: Set<Data>
     let compact: Bool
     let choose: (FileChange) -> Void
 
@@ -46,13 +45,12 @@ struct ChangeTable: NSViewRepresentable {
         delegate.updating = true
         defer { delegate.updating = false }
         delegate.choose = choose
-        let changed = delegate.date != date || delegate.term != term || delegate.edited != edited
+        let changed = delegate.date != date || delegate.term != term
         let pathChanged = delegate.selection != selection
         if changed {
             delegate.date = date
             delegate.term = term
             delegate.files = files
-            delegate.edited = edited
             table.reloadData()
         }
         if compact {
@@ -70,7 +68,6 @@ struct ChangeTable: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var files: [FileChange] = []
-        var edited = Set<Data>()
         var date: Date?
         var term = ""
         var selection: Data?
@@ -90,7 +87,7 @@ struct ChangeTable: NSViewRepresentable {
             let id = NSUserInterfaceItemIdentifier("FileChangeCell")
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ChangeCell ?? ChangeCell(frame: .zero)
             cell.identifier = id
-            cell.show(files[row], edited: edited.contains(files[row].id))
+            cell.show(files[row])
             return cell
         }
 
@@ -118,7 +115,6 @@ private final class ChangeCell: NSTableCellView {
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let icon = NSImageView()
-    private let ai = NSImageView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -128,10 +124,6 @@ private final class ChangeCell: NSTableCellView {
         subtitle.lineBreakMode = .byTruncatingTail
         subtitle.font = .systemFont(ofSize: 12, weight: .regular)
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-        ai.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-        ai.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "AI 编辑记录")
-        ai.contentTintColor = NSColor(Ink.violet)
-        addSubview(ai)
         addSubview(icon)
         addSubview(title)
         addSubview(subtitle)
@@ -143,8 +135,7 @@ private final class ChangeCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let width = max(0, bounds.width - (ai.isHidden ? 62 : 83))
-        ai.frame = CGRect(x: bounds.width - 37, y: 16, width: 18, height: 20)
+        let width = max(0, bounds.width - 62)
         title.frame = CGRect(x: 45, y: 6, width: width, height: 20)
         subtitle.frame = CGRect(x: 45, y: 28, width: width, height: 18)
         icon.frame = CGRect(x: 17, y: 15, width: 22, height: 22)
@@ -152,8 +143,7 @@ private final class ChangeCell: NSTableCellView {
 
     override var isFlipped: Bool { true }
 
-    func show(_ file: FileChange, edited: Bool) {
-        ai.isHidden = !edited
+    func show(_ file: FileChange) {
         let path = file.displayPath
         title.stringValue = path
         subtitle.stringValue = (file.submodule == nil ? "" : "子模块 · ") + file.description
@@ -162,8 +152,7 @@ private final class ChangeCell: NSTableCellView {
         icon.contentTintColor = NSColor(status.color)
         subtitle.textColor = NSColor(status.color)
         needsDisplay = true
-        let history = edited ? "，有 AI 编辑记录" : ""
-        toolTip = path + history
-        setAccessibilityLabel(path + "，" + subtitle.stringValue + history)
+        toolTip = path
+        setAccessibilityLabel(path + "，" + subtitle.stringValue)
     }
 }

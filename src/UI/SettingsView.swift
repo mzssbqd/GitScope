@@ -178,7 +178,7 @@ struct SettingsView: View {
                     Label("本机只读", systemImage: "lock")
                     Label("不读取聊天正文", systemImage: "text.bubble")
                 }.font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.leading, 12)
-                    .help("Git 状态与上游引用来自本机，会话关联使用名称、路径和活动时间")
+                    .help("Git 状态与上游引用来自本机。工作树上的会话名根据当前任务的编辑路径和时间核对。")
             }.padding(.horizontal, 3).padding(.top, 2).padding(.bottom, 14)
         }
     }

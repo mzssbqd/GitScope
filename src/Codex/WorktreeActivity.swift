@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// A visit or a saved choice never proves that a session is working.
-/// Query only the currently displayed checkout. No messages or tool arguments are selected.
+/// The menu counts running tasks. The worktree list also requires a recent edit in that turn.
 enum WorktreeActivity {
     // Crashed workers can leave their last turn marked inProgress indefinitely.
     static let freshness: Int64 = 90
@@ -42,7 +42,7 @@ enum WorktreeActivity {
         for (id, cwd) in candidates {
             try Task.checkCancellation()
             guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id,
-                  try running(id, history: history, now: timestamp) else { continue }
+                  try activeTurn(id, history: history, now: timestamp) != nil else { continue }
             let key = SessionKey(profile: anchor.key.profile, id: id)
             let attachments = try CodexAdapter.attachments(in: threads, id: id)
             let session = LocalSession(key: key, cwd: cwd, name: nil, attachments: attachments)
@@ -70,7 +70,8 @@ enum WorktreeActivity {
     }
 
     /// Filter only after taking the latest turn. An older unfinished row can never win.
-    static func running(_ id: String, history: MetadataDatabase, now: Int64) throws -> Bool {
+    static func activeTurn(_ id: String, history: MetadataDatabase, now: Int64) throws
+        -> (id: String, start: Int64)? {
         let turns = try history.rows("""
             SELECT turn_id, started_at FROM (
               SELECT turn_id, status, started_at, completed_at, rollout_end_ordinal
@@ -78,9 +79,9 @@ enum WorktreeActivity {
             ) WHERE status='inProgress' AND completed_at IS NULL AND rollout_end_ordinal IS NULL
                 AND typeof(started_at)='integer'
             """, [id]) { (try MetadataDatabase.text($0, 0), sqlite3_column_int64($0, 1)) }
-        guard let (turn, start) = turns.first, !turn.isEmpty, start > 0, start <= now / 1_000 else { return false }
+        guard let (turn, start) = turns.first, !turn.isEmpty, start > 0, start <= now / 1_000 else { return nil }
         let threshold = now - freshness * 1_000
-        if start * 1_000 >= threshold { return true }
+        if start * 1_000 >= threshold { return (turn, start * 1_000) }
         // Long-running turns may have started hours ago. Use only their own last event's clocks.
         let events = try history.rows("""
             SELECT created_at_ms, started_at_ms, completed_at_ms FROM thread_items
@@ -91,8 +92,8 @@ enum WorktreeActivity {
                     return sqlite3_column_int64(row, index)
                 }.max() ?? 0
             }
-        guard let latest = events.first else { return false }
-        return (threshold...now).contains(latest)
+        guard let latest = events.first, (threshold...now).contains(latest) else { return nil }
+        return (turn, start * 1_000)
     }
 
     private static func belongs(_ session: LocalSession, to tree: Worktree,

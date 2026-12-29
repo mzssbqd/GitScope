@@ -4,13 +4,12 @@ import Foundation
 import SQLite3
 
 /// Only a route belonging to the sole known desktop owner can select a thread.
-/// Turn activity is queried separately for the menu. It never changes the selected route.
+/// Activity queries never change the selected route.
 actor CodexAdapter {
     private let home: URL
     private var directory: DirectoryStamp?
     private var connections: Connections?
     private var cache: Reading?
-    private var index = SessionIndex()
 
     private struct DirectoryStamp: Equatable {
         let inode: ino_t
@@ -45,7 +44,7 @@ actor CodexAdapter {
         let versions: Versions
         let signal: DesktopSignal
         let uniqueName: Bool?
-        let historyProfile: String?
+        let fallbackProfile: String?
     }
 
     init(home: URL) {
@@ -56,7 +55,6 @@ actor CodexAdapter {
         directory = nil
         connections = nil
         cache = nil
-        index = SessionIndex()
     }
 
     func read(force: Bool) throws -> DesktopSignal {
@@ -92,10 +90,10 @@ actor CodexAdapter {
         return SessionObservation(signal: reading.signal, verified: true, reason: "本地路由与唯一窗口标题一致")
     }
 
-    /// Browsing history is independent of focus. A previously observed account can
-    /// authorize a history lookup, but it can never select a foreground session.
-    func sessions(in checkouts: [ActivityCheckout], bindings: [SessionBinding],
-                  exclusions: [String], visits: [SessionKey] = [], now: Date = Date()) throws -> SessionActivity {
+    /// Manual and pinned worktrees can show current editors even on a non-project route.
+    func editors(in trees: [Worktree], bindings: [SessionBinding], exclusions: [String],
+                 visits: [SessionKey] = [], now: Date = Date()) throws -> [Worktree: [WorktreeEditor]] {
+        guard !trees.isEmpty else { return [:] }
         for _ in 0..<3 {
             try Task.checkCancellation()
             let reading = try readMetadata(force: true, checkName: false)
@@ -103,12 +101,12 @@ actor CodexAdapter {
             let owner: SessionKey
             if case .local(let anchor) = reading.signal {
                 owner = anchor.key
-            } else if let profile = reading.historyProfile {
+            } else if let profile = reading.fallbackProfile {
                 owner = try SessionIndex.observedOwner(pair.threads, profile: profile,
                                                        keys: visits + bindings.map(\.key))
             } else { throw CodexReadError.unavailable }
-            let result = try index.read(home: home, threads: pair.threads, owner: owner,
-                                        checkouts: checkouts, bindings: bindings, exclusions: exclusions, now: now)
+            let result = try SessionIndex.editors(home: home, threads: pair.threads, owner: owner,
+                                                  trees: trees, bindings: bindings, exclusions: exclusions, now: now)
             try Task.checkCancellation()
             guard try pair.versions() == reading.versions,
                   try DatabaseIdentity(url: pair.threadURL) == pair.threads.identity,
@@ -143,8 +141,8 @@ actor CodexAdapter {
                 if !force, let cache, cache.versions == versions, !checkName || cache.uniqueName != nil {
                     return cache
                 }
-                var historyProfile: String?
-                let signal = try resolve(pair, historyProfile: &historyProfile)
+                var fallbackProfile: String?
+                let signal = try resolve(pair, fallbackProfile: &fallbackProfile)
                 var unique: Bool?
                 if checkName {
                     if case .local(let session) = signal, let name = session.name, !name.isEmpty {
@@ -159,7 +157,7 @@ actor CodexAdapter {
                 // Route and thread live in different databases. Do not publish across a concurrent write.
                 guard try pair.versions() == versions else { continue }
                 let reading = Reading(versions: versions, signal: signal, uniqueName: unique,
-                                      historyProfile: historyProfile)
+                                      fallbackProfile: fallbackProfile)
                 cache = reading
                 return reading
             }
@@ -211,7 +209,7 @@ actor CodexAdapter {
         return pair
     }
 
-    private func resolve(_ pair: Connections, historyProfile: inout String?) throws -> DesktopSignal {
+    private func resolve(_ pair: Connections, fallbackProfile: inout String?) throws -> DesktopSignal {
         let owners = try pair.global.rows("""
             SELECT DISTINCT scope FROM settings WHERE scope GLOB 'electron-owner-atom*' LIMIT 2
             """) { try MetadataDatabase.text($0, 0) }
@@ -227,7 +225,7 @@ actor CodexAdapter {
         let routes = try pair.global.rows("""
             SELECT value FROM settings WHERE scope=? AND key=? LIMIT 2
             """, [owner, "desktop-last-route-v1"]) { try MetadataDatabase.text($0, 0) }
-        if routes.isEmpty { historyProfile = profile }
+        if routes.isEmpty { fallbackProfile = profile }
         guard routes.count == 1, let raw = routes.first,
               let route = try Self.route(from: raw, in: pair.global) else {
             return .uncertain("未取得唯一有效的 Codex 本地路由。")
@@ -235,7 +233,7 @@ actor CodexAdapter {
         guard route.hasPrefix("/local/") else {
             if ["/", "/new", "/chat", "/settings"].contains(route)
                 || ["/settings/", "/remote/", "/chat/"].contains(where: route.hasPrefix) {
-                historyProfile = profile
+                fallbackProfile = profile
                 return .inactive("当前页面没有可跟随的本地项目。")
             }
             return .uncertain("不支持当前页面的路由，请手动确认工作树。")

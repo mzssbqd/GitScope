@@ -590,94 +590,87 @@ def concurrent_sessions(client, fixture, destination):
         update("UPDATE thread_turns SET status='interrupted' WHERE turn_id='b2'")
         check(0, "after-interruption")
         assert client.query("hide-popover")["closed"]
-        activity = session_index(client, fixture, history, other, destination)
+        activity = current_editors(client, fixture, history, other, destination)
         return dict(warnings=results, appearedMs=appeared, clearedMs=cleared, activity=activity)
     finally:
         history.close()
 
 
-def session_index(client, fixture, history, other, destination):
-    """The same session touches two branches, a separate command is not a file edit."""
+def current_editors(client, fixture, history, other, destination):
+    """Only current edits appear in the worktree rows. Switching tabs releases the names."""
     db = fixture.thread_db
-    db.execute("ALTER TABLE threads ADD COLUMN git_branch TEXT DEFAULT 'main'")
-    db.execute("UPDATE threads SET git_branch='topic/日历',name='日历交互' WHERE id=?", (fixture.ids["H"],))
+    main_name, linked_name = "改进时间轴的本地刷新", "日历交互"
+    db.execute("UPDATE threads SET name=? WHERE id=?", (linked_name, fixture.ids["H"]))
     db.execute("UPDATE threads SET name='检查编译环境' WHERE id=?", (other,))
     db.execute("UPDATE threads SET updated_at=?", (int(time.time()),))
     db.commit()
     history.executescript("""
         ALTER TABLE thread_items ADD COLUMN item_type TEXT;
         ALTER TABLE thread_items ADD COLUMN item_json TEXT;
-        ALTER TABLE thread_items ADD COLUMN rollout_ordinal INTEGER;
     """)
-    # Keep edit timestamps clear of the later same-commit branch switch.
-    now = int((time.time() - 2) * 1000)
-    for ordinal, (key, path, kind) in enumerate([
-            ("A", fixture.a / "Timeline.swift", "fileChange"),
-            ("A", fixture.calendar / "Calendar.swift", "fileChange"),
-            ("other", fixture.a, "commandExecution")], 10):
+    now = int(time.time())
+    history.executemany("INSERT INTO thread_turns VALUES(?,?,5,'inProgress',?,NULL,NULL)",
+                        [(fixture.ids["H"], "h", now - 5), (other, "b3", now - 5)])
+
+    def record(key, turn, order, path, kind="fileChange"):
         data = {"type": kind, "status": "completed"}
         if kind == "fileChange":
             data["changes"] = [{"path": str(path)}]
         else:
             data["cwd"] = str(path)
-        history.execute("INSERT INTO thread_items VALUES(?,?,?,?,NULL,NULL,?,?,?)",
-                        (fixture.ids[key], "a2" if key == "A" else "b2", ordinal, now, kind,
-                         json.dumps(data), ordinal))
-    history.commit()
+        history.execute("INSERT INTO thread_items VALUES(?,?,?,?,NULL,NULL,?,?)",
+                        (fixture.ids[key], turn, order, int(time.time()*1000), kind, json.dumps(data)))
+        history.commit()
+
+    record("A", "a2", 10, fixture.a / "Timeline.swift")
+    record("H", "h", 11, fixture.calendar / "Calendar.swift")
+    record("other", "b2", 12, fixture.a / "Timeline.swift")
+    record("other", "b3", 13, fixture.a, "commandExecution")
+
+    def check(main, linked, branch="topic/日历"):
+        return client.wait(lambda r: r.get("page") == "工作树" and not r.get("activityBusy")
+                           and not r.get("activityError") and r.get("worktreeBranches") == ["main", branch]
+                           and [sorted(names) for names in r.get("worktreeEditors", [])]
+                           == [sorted(main), sorted(linked)], timeout=15)
+
     client.query("wide")
     client.query("related")
     client.query("library")
-    loaded = client.wait(lambda r: r.get("activitySessions") == 3 and not r["activityBusy"])
-    assert not loaded["activityError"] and loaded["activityHistory"] and loaded["activityCheckouts"] == 2, loaded
-    assert sorted(loaded["activityFiles"]) == [0, 0, 2] and loaded["activityRunning"] == 1, loaded
-    assert any(set(branches) == {"main", "topic/日历"} for branches in loaded["activityBranches"]), loaded
+    check([main_name], [linked_name])
     capture(client, destination, "worktrees")
-    client.query("sessions")
-    client.wait(lambda r: r.get("activitySessions") == 3 and not r["activityBusy"])
-    capture(client, destination, "sessions")
-    client.query("session-branch")
-    client.wait(lambda r: r.get("activitySessions") == 2)
-    client.query("session-files")
-    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityFiles"] == [2])
-    client.query("session-reset")
-    client.query("session-search")
-    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityFiles"] == [2])
-    client.query("session-reset")
-    client.query("session-running")
-    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityRunning"] == 1)
-    client.query("session-open-file")
-    client.wait(lambda r: r.get("numbered") and r.get("inWorktree"))
-    capture(client, destination, "session-diff")
-    client.query("session-file-history")
-    client.wait(lambda r: r.get("activitySessions") == 1 and r["activityFiles"] == [2])
-    capture(client, destination, "session-by-file")
-    client.query("session-reset")
-    client.query("session-sibling")
-    client.wait(lambda r: r.get("activitySelectedBranch") == "topic/日历" and r["activitySessions"] == 2)
-    client.query("sessions")
-    client.wait(lambda r: r.get("activitySessions") == 3 and not r["activityBusy"])
+    record("A", "a2", 14, fixture.calendar / "Calendar.swift")
+    check([main_name], [main_name, linked_name])
+    capture(client, destination, "shared-worktree")
+    history.execute("UPDATE thread_turns SET status='completed',completed_at=? WHERE turn_id='h'", (now,))
+    history.commit()
+    check([main_name], [main_name])
     git(fixture.calendar, "switch", "-qc", "feature/follow-up")
-    updated = client.wait(lambda r: "feature/follow-up" in r.get("activityCurrentBranches", [])
-                          and r["activitySessions"] == 3, timeout=15)
-    assert any(set(branches) == {"main", "topic/日历"} for branches in updated["activityBranches"]), updated
-    assert all("feature/follow-up" not in branches for branches in updated["activityBranches"]), updated
+    check([main_name], [], "feature/follow-up")
+
+    client.query("overview")
+    client.wait(lambda r: r.get("page") == "改动" and r.get("patch") and not r.get("worktreeEditors"))
+    assert client.query("memory")["activityRetained"] == 0
+    client.query("related")
+    check([main_name], [], "feature/follow-up")
     client.query("manual-inspection")
     fixture.select("/settings")
-    client.wait(lambda r: r.get("phase") == "inactive" and r["manual"] and r["browsing"] == "Aurora"
-                and not r["activityBusy"] and r["activitySessions"] == 3 and not r["targets"])
+    client.wait(lambda r: r["phase"] == "inactive" and r["manual"] and not r["targets"])
+    check([main_name], [], "feature/follow-up")
     fixture.route_db.execute("UPDATE settings SET key='unrelated' WHERE scope=?", (OWNER,))
     fixture.route_db.commit()
-    # A new record proves the history reader refreshed without a selected route.
-    db.execute("INSERT INTO threads(id,cwd,name,archived,updated_at) VALUES(?,?,?,0,?)",
-               (str(uuid.uuid4()), str(fixture.a), "补充本机测试", int(time.time())))
-    db.commit()
-    client.wait(lambda r: r.get("phase") == "unavailable" and r["manual"] and r["browsing"] == "Aurora"
-                and not r["activityBusy"] and r["activitySessions"] == 4 and not r["targets"], timeout=15)
+    client.wait(lambda r: r["phase"] == "unavailable" and r["manual"] and not r["targets"])
+    history.execute("UPDATE thread_turns SET status='interrupted' WHERE turn_id='a2'")
+    history.commit()
+    check([], [], "feature/follow-up")
+    record("other", "b3", 15, fixture.calendar / "Calendar.swift")
+    check([], ["检查编译环境"], "feature/follow-up")
     client.query("close")
     assert client.query("memory")["activityRetained"] == 0
-    return dict(sessions=loaded["activitySessions"], worktrees=loaded["activityCheckouts"],
-                fileLinks=True, search=True, filters=True, siblingSwitch=True,
-                historyWithoutFocus=True, releasedOnClose=True)
+    assert client.query("reopen")["page"] == "提交图"
+    client.wait(lambda r: r.get("commits", 0) > 0 and not r["worktreeEditors"])
+    client.query("close")
+    return dict(worktrees=2, simultaneousEdits=True, clearedOnFinish=True, clearedOnSwitch=True,
+                verifiedWithoutFocus=True, releasedOnTabChange=True, releasedOnClose=True, graphFirst=True)
 
 
 def exercise(executable, fixture, options):
@@ -689,6 +682,7 @@ def exercise(executable, fixture, options):
         first = client.target("Aurora", "main")
         result.update(revision=client.ready["revision"], startMs=round((time.monotonic() - client.start_time) * 1000, 2))
         assert first["dirty"] == [3] and first["density"] == "紧凑", first
+        assert first["page"] == "提交图", first
         assert client.query("check")["health"]
         result["memory"] = {"background": memory(client)}
         if options.quiet_idle > 0:
@@ -1055,7 +1049,9 @@ def exercise(executable, fixture, options):
         restored = client.target("Aurora")
         assert restored["pinned"] and restored["density"] == "完整" and "main" in restored["visibleLabel"], restored
         assert not restored["showMenu"] and not restored["showDock"] and restored["theme"] == "深色", restored
-        assert client.query("reopen")["overview"]
+        reopened = client.query("reopen")
+        assert reopened["overview"] and reopened["page"] == "提交图"
+        client.wait(lambda r: r.get("commits", 0) > 0 and not r["worktreeEditors"])
         assert client.query("settings")["settings"]
         both = client.query("restore-entries")
         assert both["showMenu"] and both["showDock"]
