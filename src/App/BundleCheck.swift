@@ -82,6 +82,9 @@ final class BundleCheck {
                     let index = line == "open-head" ? 0 : line == "open-end" ? graph.rows.count - 1 : 1
                     guard graph.rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
                     graph.select(graph.rows[index].commit)
+                case "toggle-head":
+                    guard let row = app.browser.history.rows.first else { throw CocoaError(.coderInvalidValue) }
+                    app.browser.history.toggle(row.commit)
                 case "close-detail": app.browser.history.select(nil)
                 case "search-history": app.browser.history.query = "clock"
                 case "search-author": app.browser.history.query = "GitScope Tests"
@@ -139,6 +142,8 @@ final class BundleCheck {
                 case "system": model.preferences.theme = .system
                 case "small": app.overviewWindow?.setContentSize(NSSize(width: 780, height: 545))
                 case "wide": app.overviewWindow?.setContentSize(NSSize(width: 1100, height: 700))
+                case "ultrawide": app.overviewWindow?.setContentSize(NSSize(width: 1440, height: 850))
+                case "initial-size": app.overviewWindow?.setContentSize(NSSize(width: 1080, height: 694))
                 case "show-popover":
                     guard NSApp.activationPolicy() == .prohibited else { throw CocoaError(.userCancelled) }
                     // A transparent, nonactivating anchor below the desktop permits an AppKit

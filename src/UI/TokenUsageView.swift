@@ -11,7 +11,7 @@ enum UsageText {
 
     static func span(_ value: TokenMeasurement?) -> String {
         guard let start = value?.first, let end = value?.last else { return "没有用量记录" }
-        var format = Date.FormatStyle().month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute()
+        var format = Date.FormatStyle().month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
         if !Calendar.current.isDate(start, equalTo: Date(), toGranularity: .year) { format = format.year() }
         let first = start.formatted(format)
         let last = end.formatted(format)
@@ -144,7 +144,7 @@ struct WorktreeUsageButton: View {
                         .font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.subtle)
                 }.frame(minHeight: 30).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("\(tree.displayName) 的 Token 用量")
-                .accessibilityValue(UsageText.detail(group.measurement))
+                .accessibilityValue((open ? "已展开，" : "已收起，") + UsageText.detail(group.measurement))
                 .help(UsageText.coverage(group) + "\n" + UsageText.detail(group.measurement))
         } else { Text("—").foregroundStyle(Ink.subtle) }
     }
@@ -223,7 +223,7 @@ struct WorktreeUsageDetail: View {
     private func number(_ count: Int64?, delta: Bool = false) -> some View {
         Text(count.map { UsageText.value($0, signed: delta) } ?? "—")
             .foregroundStyle(delta && (count ?? 0) > 0 ? Ink.accent : count == nil ? Ink.subtle : Ink.main)
-            .lineLimit(1).minimumScaleFactor(0.72).padding(.leading, 4)
+            .lineLimit(1).minimumScaleFactor(0.72).padding(.leading, 10)
             .frame(width: numberWidth, alignment: .trailing)
     }
 }

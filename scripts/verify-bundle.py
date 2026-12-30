@@ -756,7 +756,8 @@ def exercise(executable, fixture, options):
         fixture.select("/settings")
         inactive = client.wait(lambda r: r["phase"] == "inactive" and r.get("panelHeight", 9999) < shown["height"])
         fixture.select("C")
-        choice = client.wait(lambda r: r["phase"] == "choice" and r.get("panelHeight", 0) > shown["height"])
+        choice = client.wait(lambda r: r["phase"] == "choice" and r.get("panelHeight", 0) > shown["height"]
+                             and r["panelHeight"] == r["panelFitting"])
         fixture.select("A")
         client.target("Aurora", "main")
         restored = client.wait(lambda r: r.get("panelHeight", 0) == r.get("panelFitting", -1))
@@ -817,6 +818,15 @@ def exercise(executable, fixture, options):
                 client.query("open-head")
                 head = client.wait(lambda r: r.get("historyFiles") == 1 and not r["historyError"])
                 capture(client, options.capture, "detail")
+                client.query("toggle-head")
+                collapsed = client.query()
+                assert collapsed["historySelected"] == "" and collapsed["historyFiles"] == -1
+                client.query("toggle-head")
+                client.wait(lambda r: r.get("historyFiles") == 1 and r["historySelected"] == head["historySelected"])
+                client.query("ultrawide")
+                capture(client, options.capture, "side-inspector")
+                client.query("initial-size")
+                assert client.query()["historySelected"] == head["historySelected"]
                 client.query("search-history")
                 assert client.query()["historyMatches"] == 2
                 client.query("next-result")
@@ -1026,7 +1036,10 @@ def exercise(executable, fixture, options):
         selected = candidate["candidates"][0]
         client.target(selected)
         fixture.select("D")
-        client.wait(lambda r: len(r["candidates"]) == 7 and r.get("panelHeight", 0) >= 580)
+        # Both sessions have the same seven repositories. The picker must regain
+        # its original, fully fitted size after displaying a single repository.
+        client.wait(lambda r: len(r["candidates"]) == 7 and r.get("panelHeight") == choice["panelHeight"]
+                    and r["panelHeight"] == r["panelFitting"])
         time.sleep(.2)
         assert client.query("menu-choose-all")["selectedCount"] == 7
         time.sleep(.14)

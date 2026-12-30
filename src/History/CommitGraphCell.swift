@@ -9,6 +9,10 @@ struct HistoryColumns {
     let separateRefs: Bool
     let shortDate: Bool
     let available: CGFloat
+    let usesColumns: Bool
+    let authorWidth: CGFloat
+    let hashWidth: CGFloat
+    let timeWidth: CGFloat
 
     init(width: CGFloat, lanes: Int, size: ReadingSize) {
         let scale = size.title / 16
@@ -20,6 +24,10 @@ struct HistoryColumns {
         available = max(0, room - spacing * gaps)
         separateRefs = available < 505 * scale
         shortDate = available < 405 * scale
+        usesColumns = available >= 664 * scale
+        authorWidth = min(152 * scale, max(78 * scale, floor(available * 0.126)))
+        hashWidth = ceil(70 * scale)
+        timeWidth = ceil(119 * scale)
     }
 }
 

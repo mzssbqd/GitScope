@@ -18,37 +18,28 @@ extension NSColor {
 }
 
 enum Ink {
-    static let paper = Color(nsColor: .scope(0xffffff, 0x1c1e27))
-    static let canvas = Color(nsColor: .scope(0xf6f7fb, 0x15161e))
-    static let sidebar = Color(nsColor: .scope(0xf1f3f9, 0x171922))
-    static let inset = Color(nsColor: .scope(0xebeef6, 0x282b37))
-    static let edge = Color(nsColor: .scope(0xdde1ed, 0x343847))
-    static let main = Color(nsColor: .scope(0x1b2136, 0xf1f3ff))
-    static let muted = Color(nsColor: .scope(0x535e75, 0xb6bfd6))
-    static let subtle = Color(nsColor: .scope(0x677188, 0x9ea7c0))
-    static let accent = Color(nsColor: .scope(0x354dc0, 0xa0baff))
-    static let selected = Color(nsColor: .scope(0xe2e8ff, 0x2b3350))
+    static let paper = Color(nsColor: .scope(0xffffff, 0x202226))
+    static let canvas = Color(nsColor: .scope(0xf7f8fa, 0x1b1d20))
+    static let sidebar = Color(nsColor: .scope(0xeff1f5, 0x191b1f))
+    static let inset = Color(nsColor: .scope(0xe9ecf1, 0x2b2e34))
+    static let edge = Color(nsColor: .scope(0xdce0e6, 0x3c4046))
+    static let main = Color(nsColor: .scope(0x192230, 0xf2f4f7))
+    static let muted = Color(nsColor: .scope(0x505d70, 0xb9c2cf))
+    static let subtle = Color(nsColor: .scope(0x626e80, 0xa8b1bf))
+    static let accent = Color(nsColor: .scope(0x174ead, 0x9dc4ff))
+    static let selected = Color(nsColor: .scope(0xdfeafe, 0x263853))
     static let green = Color(nsColor: .scope(0x066345, 0x67dfb3))
     static let gold = Color(nsColor: .scope(0x844800, 0xffc16d))
     static let red = Color(nsColor: .scope(0xb42041, 0xff8a9e))
     static let violet = Color(nsColor: .scope(0x6136b4, 0xc6aaff))
     static let graphite = Color(nsColor: .scope(0x242940))
     static let branch = Color(nsColor: .scope(0x087c5f, 0x53d6a6))
-    static let indigo = Color(nsColor: .scope(0x5261dc, 0x8fa8ff))
+    static let indigo = Color(nsColor: .scope(0x3265c2, 0x91baff))
     static let success = Color(nsColor: .scope(0x0ca578, 0x54dfad))
     static let logoGreen = Color(nsColor: .scope(0x56d364))
     static let headline = Font.system(size: 21, weight: .bold, design: .rounded)
     static let caption = Font.system(size: 12.5, weight: .medium)
     static let mono = Font.system(size: 12.5, weight: .medium, design: .monospaced)
-}
-
-extension View {
-    /// Flat composited surfaces keep scroll areas inexpensive even with reduced transparency.
-    func island(radius: CGFloat = 12, fill: Color = Ink.paper) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return self.background(fill).clipShape(shape)
-            .overlay { shape.strokeBorder(Ink.edge.opacity(0.65), lineWidth: 0.75).allowsHitTesting(false) }
-    }
 }
 
 struct Hairline: View {
@@ -109,9 +100,10 @@ struct ScopeSearch: View {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted) }
                     .buttonStyle(.plain).help("清空搜索")
             }
-        }.font(.system(size: 13)).padding(.horizontal, 11).frame(height: 33)
-            .background(Ink.paper, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Ink.accent : Ink.edge, lineWidth: focused ? 1.5 : 1))
+        }.font(.system(size: 13)).padding(.horizontal, 9).frame(height: 28)
+            .background(Ink.inset.opacity(0.8), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? Ink.accent : Ink.edge.opacity(0.6),
+                                                                 lineWidth: focused ? 1.5 : 0.6))
     }
 }
 
@@ -148,57 +140,6 @@ struct Metric: View {
             .font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
             .foregroundStyle(tone).padding(.horizontal, 6).frame(minWidth: 20, minHeight: 19)
             .background(tone.opacity(0.10), in: Capsule()).fixedSize()
-    }
-}
-
-struct SymbolTile: View {
-    let symbol: String
-    let tone: Color
-    var side: CGFloat = 34
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: side * 0.48, weight: .semibold))
-            .foregroundStyle(tone).frame(width: side, height: side)
-            .background(tone.opacity(0.10), in: RoundedRectangle(cornerRadius: side * 0.3, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
-struct ScopeBadge: View {
-    let text: String
-    var symbol: String?
-    var color: Color = Ink.accent
-    var mono = false
-    var body: some View {
-        HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold)) }
-            Text(text).font(mono ? Ink.mono : Ink.caption).lineLimit(1).truncationMode(.middle)
-        }.foregroundStyle(color).padding(.horizontal, 9).frame(height: 24)
-            .background(color.opacity(0.105), in: RoundedRectangle(cornerRadius: 6)).help(text)
-    }
-}
-
-struct ScopeChoice: View {
-    let label: String
-    var symbol: String?
-    let selected: Bool
-    var expand = true
-    var action: () -> Void
-    @State private var hovered = false
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 12)) }
-                Text(label).lineLimit(1)
-            }
-            .font(.system(size: 13, weight: selected ? .semibold : .medium))
-            .frame(maxWidth: expand ? .infinity : nil).frame(height: 28).padding(.horizontal, expand ? 0 : 10)
-            .foregroundStyle(selected ? Ink.accent : Ink.muted)
-            .background(selected ? Ink.paper : hovered ? Ink.edge : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            .onHover { hovered = $0 }
     }
 }
 

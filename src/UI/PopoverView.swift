@@ -66,14 +66,10 @@ struct PopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let tree = single {
-                HStack(spacing: 12) {
-                    ScopeMark(side: 30).frame(width: 46, height: 46)
-                        .background(Ink.graphite, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    identity(tree, snapshot: model.focusedSnapshot(tree))
-                }
-                .padding(.horizontal, 17).padding(.top, 16).padding(.bottom, 12)
+                identity(tree, snapshot: model.focusedSnapshot(tree))
+                    .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
             }
-            session.padding(.horizontal, 17).padding(.vertical, 8).background(Ink.sidebar)
+            session.padding(.horizontal, 16).padding(.vertical, 5).background(Ink.canvas)
             Hairline()
             if let active = model.focus.session, model.inPicker || model.focus.phase == .choice {
                 CandidateSelector(model: model, session: active, actions: actions, selection: panel.selection).id(active.key)
@@ -111,10 +107,10 @@ struct PopoverView: View {
         let focus = model.focus
         let caution = focus.phase == .choice || focus.phase == .unavailable
         let subtitle = focus.session?.name?.singleLine ?? ""
-        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.green : Ink.violet
+        let tone = caution ? Ink.gold : focus.mode == .current ? Ink.green : Ink.accent
         return HStack(spacing: 9) {
             let badge = HStack(spacing: 5) {
-                Image(systemName: focus.session != nil && !caution ? "sparkles" : focus.symbol).font(.system(size: 13, weight: .medium))
+                Image(systemName: focus.symbol).font(.system(size: 13, weight: .medium))
                 Text(focus.mode == .idle ? "GitScope" : focus.mode.rawValue)
                     .font(.system(size: 12.5, weight: .medium))
                 if single != nil {
@@ -153,14 +149,18 @@ struct PopoverView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Button { actions.overview(tree, .history) } label: {
-                    Text(tree.displayName).font(.system(size: 23, weight: .bold))
+                    Text(tree.displayName).font(.system(size: 18, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle)
                 }.buttonStyle(.plain).help(tree.root + "\n" + model.focus.reason)
                     .contextMenu { Button("复制完整路径") { SystemAction.copy(tree.root) } }
                 if !tree.isBare {
                     Button { actions.overview(tree, .worktrees) } label: {
-                        ScopeBadge(text: label, symbol: concurrent == nil ? nil : "person.2.fill",
-                                   color: concurrent != nil ? Ink.gold : Ink.accent)
+                        HStack(spacing: 4) {
+                            if concurrent != nil { Image(systemName: "person.2.fill") }
+                            Text(label)
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        }.font(Ink.caption).foregroundStyle(concurrent != nil ? Ink.gold : Ink.accent)
+                            .frame(minHeight: 25).contentShape(Rectangle())
                     }.buttonStyle(.plain).fixedSize().help(hint + "查看工作树\n" + tree.root)
                 }
                 Spacer(minLength: 0)
@@ -292,7 +292,7 @@ struct PopoverView: View {
             Hairline(vertical: true).frame(height: 16)
             IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
             IconButton("退出 GitScope ⌘Q", "power", action: actions.exit).keyboardShortcut("q")
-        }.padding(.leading, 17).padding(.trailing, 11).frame(height: 45).background(Ink.sidebar)
+        }.padding(.leading, 17).padding(.trailing, 11).frame(height: 38).background(Ink.canvas)
     }
 }
 
@@ -395,7 +395,7 @@ private struct MenuChanges: View {
                     }
                 }
             }.frame(minHeight: 25).padding(.horizontal, 8)
-            if !files.isEmpty || snapshot.stash > 0 {
+            if snapshot.files.count > files.count || snapshot.stash > 0 {
                 HStack(spacing: 14) {
                     if snapshot.staged > 0 { metric("已暂存", snapshot.staged) }
                     if snapshot.unstaged > 0 { metric("未暂存", snapshot.unstaged) }
@@ -414,14 +414,13 @@ private struct MenuChanges: View {
                             Text(file.displayPath).lineLimit(1).truncationMode(.middle)
                                 .font(.system(size: 14, weight: .regular)).foregroundStyle(Ink.main)
                             Spacer(minLength: 0)
-                            if file.staged || file.conflict || !file.untracked {
-                                ScopeBadge(text: file.description, color: status.color).fixedSize()
-                            }
-                        }.padding(.horizontal, 8).frame(height: 31).contentShape(Rectangle())
+                            Text(file.description).font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(status.color).fixedSize()
+                        }.padding(.horizontal, 8).frame(height: 27).contentShape(Rectangle())
                     }.buttonStyle(HoverRowStyle()).help(file.displayPath + "\n" + file.description)
                 }
             }
-        }.padding(.horizontal, 9).padding(.vertical, 12)
+        }.padding(.horizontal, 9).padding(.vertical, 8)
     }
 
     private func metric(_ name: String, _ number: Int) -> some View {
@@ -439,7 +438,7 @@ private struct RecentCommits: View {
     let panel: MenuPanelState
     let git: GitClient
     private let visibleRows = 5
-    private let rowHeight: CGFloat = 60
+    private let rowHeight: CGFloat = 53
 
     var body: some View {
         let reader = panel.history(for: snapshot)
@@ -486,7 +485,7 @@ private struct RecentCommits: View {
             } else if rows.last?.continuesBeyondPage == true {
                 disclosure(expanded: false).frame(maxWidth: .infinity)
             }
-        }.padding(.horizontal, 9).padding(.top, 11).padding(.bottom, 12)
+        }.padding(.horizontal, 9).padding(.vertical, 8)
     }
 
     private func disclosure(expanded: Bool) -> some View {
@@ -508,7 +507,7 @@ private struct RecentCommits: View {
                     CommitGraphCell(row: row, isHead: item.hash == snapshot.head, scale: 0.87, columns: columns)
                     Button { actions.preview(snapshot.tree, .commit(item.hash)) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.subject.singleLine).font(.system(size: 14, weight: .medium))
+                            Text(item.subject.singleLine).font(.system(size: 13.5, weight: .medium))
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(Ink.main)
                             HStack(spacing: 6) {
                                 Text(item.author.singleLine).lineLimit(1)
@@ -516,8 +515,8 @@ private struct RecentCommits: View {
                                 Text(item.date, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
                                     .monospacedDigit().fixedSize()
                             }.font(.system(size: 12.5)).foregroundStyle(Ink.muted)
-                        }.padding(.horizontal, 5).padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        }.padding(.horizontal, 5).padding(.vertical, 2)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }.buttonStyle(HoverRowStyle())
                         .help(item.subject + "\n" + item.author + " · " + item.date.formatted(date: .abbreviated, time: .standard))

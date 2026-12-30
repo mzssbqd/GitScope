@@ -9,6 +9,12 @@ struct SettingsView: View {
     @State private var pathWarning: String?
     @State private var checks: [CheckItem] = []
     @State private var checking = false
+    @State private var removal: Removal?
+
+    private enum Removal: Hashable, Identifiable {
+        case binding(SessionKey), visits
+        var id: Self { self }
+    }
 
     private let pages = [
         ("通用", "slider.horizontal.3"),
@@ -21,7 +27,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("设置").font(.system(size: 18, weight: .semibold))
-                    .padding(.leading, 12).padding(.top, 46).padding(.bottom, 14)
+                    .padding(.leading, 12).padding(.top, 33).padding(.bottom, 12)
                 ForEach(pages.indices, id: \.self) { index in
                     let selected = model.settingsPage == index
                     Button { model.settingsPage = index } label: {
@@ -32,8 +38,8 @@ struct SettingsView: View {
                         }
                         .font(.system(size: 14.5, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Ink.accent : Ink.main)
-                        .padding(.horizontal, 12).frame(height: 38)
-                        .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
+                        .padding(.horizontal, 12).frame(height: 34)
+                        .background(selected ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -45,11 +51,11 @@ struct SettingsView: View {
                 let revision = Bundle.main.infoDictionary?["GitScopeRevision"] as? String ?? ""
                 Text("GitScope  \(version)").font(Ink.caption).foregroundStyle(Ink.muted)
                     .help(revision).padding(.leading, 12).padding(.bottom, 20)
-            }.padding(.horizontal, 10).frame(width: 172).background(Ink.sidebar)
+            }.padding(.horizontal, 10).frame(width: 163).background(Ink.sidebar)
             Hairline(vertical: true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(pages[model.settingsPage].0).font(Ink.headline)
-                    .frame(height: 54, alignment: .bottomLeading).padding(.leading, 6).padding(.bottom, 14)
+                Text(pages[model.settingsPage].0).font(.system(size: 18, weight: .semibold))
+                    .frame(height: 55, alignment: .bottomLeading).padding(.leading, 3).padding(.bottom, 16)
                 Group {
                     switch model.settingsPage {
                     case 1: scanning
@@ -60,8 +66,23 @@ struct SettingsView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.padding(.horizontal, 16)
         }
-        .background(Ink.canvas).foregroundStyle(Ink.main)
+        .background(Ink.paper).foregroundStyle(Ink.main)
         .frame(minWidth: 740, minHeight: 510).ignoresSafeArea().tint(Ink.accent)
+        .alert(item: $removal) { action in
+            switch action {
+            case .binding(let key):
+                Alert(title: Text("清除会话绑定？"), message: Text("下次将重新识别「\(name(key))」的工作树。"),
+                      primaryButton: .destructive(Text("清除")) { model.clearBinding(key) },
+                      secondaryButton: .cancel(Text("取消")))
+            case .visits:
+                Alert(title: Text("清除观察记录？"), message: Text("将从下次访问开始比较。Git 文件和 Codex 数据会保留。"),
+                      primaryButton: .destructive(Text("清除")) {
+                          model.library.visits.removeAll()
+                          model.baseline = nil
+                          model.summaries.removeAll()
+                      }, secondaryButton: .cancel(Text("取消")))
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
         }
@@ -89,46 +110,35 @@ struct SettingsView: View {
                     }
                     Hairline()
                     HStack(spacing: 12) {
-                        SymbolTile(symbol: "rectangle.topthird.inset.filled", tone: Ink.indigo, side: 30)
+                        SettingSymbol(name: "rectangle.topthird.inset.filled")
                         Text("菜单栏内容").fontWeight(.medium).fixedSize()
                         let sample = MenuLabel.compose(model, width: 165)
                         HStack(spacing: 5) {
                             Image(systemName: sample.symbol)
                             if !sample.title.isEmpty { Text(sample.title).lineLimit(1).truncationMode(.middle) }
-                        }.font(.system(size: 12.5, weight: .medium)).monospacedDigit()
-                            .padding(.horizontal, 10).frame(height: 24)
-                            .background(Ink.canvas, in: Capsule())
+                        }.font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.muted)
+                            .frame(maxWidth: 165, alignment: .leading)
                             .help("菜单栏预览 · 空间不足时可选「仅图标」")
                             .accessibilityLabel("菜单栏预览 " + sample.title)
                         Spacer()
-                        HStack(spacing: 2) {
-                            ForEach(DisplayDensity.allCases) { item in
-                                ScopeChoice(label: item.rawValue, selected: preferences.density == item) {
-                                    preferences.density = item
-                                }
-                            }
-                        }.padding(3).frame(width: 205).background(Ink.inset, in: RoundedRectangle(cornerRadius: 8))
-                            .disabled(!preferences.presence.menuBar).opacity(preferences.presence.menuBar ? 1 : 0.5)
-                    }.padding(.horizontal, 15).padding(.vertical, 10)
+                        Picker("菜单栏内容", selection: $preferences.density) {
+                            ForEach(DisplayDensity.allCases) { item in Text(item.rawValue).tag(item) }
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 205)
+                            .disabled(!preferences.presence.menuBar)
+                    }.padding(.horizontal, 2).padding(.vertical, 8)
                     Hairline()
                     HStack(spacing: 12) {
-                        SymbolTile(symbol: "circle.lefthalf.filled", tone: Ink.violet, side: 30)
+                        SettingSymbol(name: "circle.lefthalf.filled")
                         Text("外观").fontWeight(.medium)
                         Spacer()
-                        HStack(spacing: 2) {
-                            ForEach(InterfaceTheme.allCases) { theme in
-                                ScopeChoice(label: theme.rawValue, symbol: theme == .system ? "circle.lefthalf.filled" :
-                                                (theme == .light ? "sun.max" : "moon"), selected: theme == preferences.theme) {
-                                    preferences.theme = theme
-                                }
-                            }
-                        }.padding(3).frame(width: 294).background(Ink.inset, in: RoundedRectangle(cornerRadius: 9))
-                    }.padding(.horizontal, 15).padding(.vertical, 9)
+                        Picker("外观", selection: $preferences.theme) {
+                            ForEach(InterfaceTheme.allCases) { theme in Text(theme.rawValue).tag(theme) }
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 205)
+                    }.padding(.horizontal, 2).padding(.vertical, 9)
                 }
                 settingGroup("会话与启动") {
                     HStack(spacing: 12) {
-                        SymbolTile(symbol: model.library.pinned == nil ? "sparkles" : "pin.fill",
-                                   tone: Ink.violet, side: 30)
+                        SettingSymbol(name: model.library.pinned == nil ? "scope" : "pin.fill")
                         VStack(alignment: .leading, spacing: 5) {
                             Text(model.library.pinned == nil ? "跟随本地会话" : "已固定工作树").fontWeight(.semibold)
                             if let target = model.library.pinned {
@@ -145,12 +155,12 @@ struct SettingsView: View {
                             } else if let tree = model.focus.targets.first, model.focus.targets.count == 1 {
                                 Button("固定此工作树") { model.pin(tree) }
                             } else {
-                                Button("选择工作树…") { actions.overview(nil, .changes) }
+                                Button("选择工作树…") { actions.overview(nil, .worktrees) }
                             }
                         }.buttonStyle(ScopeButtonStyle(compact: true))
-                    }.padding(.horizontal, 15).padding(.vertical, 10)
+                    }.padding(.horizontal, 2).padding(.vertical, 8)
                     Hairline()
-                    SettingsSwitch(title: "核对 Codex 窗口标题", detail: "需要辅助功能权限，匹配后显示「当前会话」",
+                    SettingsSwitch(title: "核对 Codex 窗口标题", detail: "需辅助功能权限，匹配后显示「当前会话」",
                                    icon: "macwindow", value: $preferences.verifyTitle, showDetail: true)
                         .onChange(of: preferences.verifyTitle) { _, _ in model.poll(refresh: true) }
                     if preferences.verifyTitle && model.windowInfo?.trusted != true {
@@ -162,7 +172,7 @@ struct SettingsView: View {
                                     NSWorkspace.shared.open(url)
                                 }
                             }.buttonStyle(.link)
-                        }.padding(.horizontal, 15).padding(.bottom, 13)
+                        }.padding(.leading, 34).padding(.bottom, 10)
                     }
                     Hairline()
                     SettingsSwitch(title: "登录 Mac 时启动", detail: "登录后在后台运行 GitScope", icon: "power",
@@ -174,21 +184,17 @@ struct SettingsView: View {
                         Button("在系统设置中确认登录项") { SMAppService.openSystemSettingsLoginItems() }.padding(12)
                     }
                 }
-                HStack(spacing: 16) {
-                    Label("本机只读", systemImage: "lock")
-                    Label("不读取聊天正文", systemImage: "text.bubble")
-                }.font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.leading, 12)
-                    .help("Git 状态与上游引用来自本机。工作树上的会话名根据当前任务的编辑路径和时间核对。")
             }.padding(.horizontal, 3).padding(.top, 2).padding(.bottom, 14)
         }
     }
 
     private func settingGroup<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Ink.main).padding(.leading, 14)
-            VStack(alignment: .leading, spacing: 0) { content() }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .island()
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+            VStack(alignment: .leading, spacing: 0) {
+                Hairline()
+                content()
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -199,19 +205,19 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         settingGroup(title) {
             VStack(alignment: .leading, spacing: 14) { content() }.frame(maxWidth: .infinity, alignment: .leading)
-                .font(.system(size: 14)).padding(17).buttonStyle(ScopeButtonStyle(compact: true))
+                .font(.system(size: 14)).padding(.vertical, 11).buttonStyle(ScopeButtonStyle(compact: true))
         }
     }
 
     private var scanning: some View {
         settingsList {
-            settingsCard("允许扫描的位置") {
+            settingsSection("允许扫描的位置") {
                 Text(model.library.allowedRoots.isEmpty ?
-                     "默认扫描会话目录和手选项目，最多三层。添加后仅扫描指定位置。" :
-                     "仅扫描下列目录及其子目录。全部移除后恢复默认范围。")
+                     "默认扫描会话目录和手选项目，最多三层。" :
+                     "仅扫描下列目录。全部移除后恢复默认范围。")
                     .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 ForEach(model.library.allowedRoots, id: \.self) { item in
                     HStack {
@@ -239,13 +245,13 @@ struct SettingsView: View {
                 }
                 if let pathWarning { ReadIssue(message: pathWarning) }
             }
-            settingsCard("额外排除的目录名") {
+            settingsSection("额外排除的目录名") {
                 Text("按完整目录名匹配，忽略大小写。").foregroundStyle(Ink.muted)
                     .help("默认跳过依赖、缓存、构建目录和符号链接")
                 let name = exclusion.trimmingCharacters(in: .whitespacesAndNewlines)
                 HStack {
-                    TextField("例如 Archives", text: $exclusion).textFieldStyle(.plain)
-                        .padding(.horizontal, 12).frame(height: 34).background(Ink.inset, in: Capsule())
+                    TextField("例如 Archives", text: $exclusion).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("要排除的目录名")
                     Button("排除") {
                         model.updateScope(roots: model.library.allowedRoots, exclusions: model.library.excludedNames + [name])
                         exclusion = ""
@@ -272,11 +278,9 @@ struct SettingsView: View {
 
     private var bindings: some View {
         settingsList {
-            settingsCard("已保存的选择") {
+            settingsSection("已保存的选择") {
                 if model.library.bindings.isEmpty {
                     Label("暂无手动绑定", systemImage: "link").foregroundStyle(Ink.muted)
-                } else {
-                    Text("清除后重新识别，保留 Git 文件和 Codex 数据。").foregroundStyle(Ink.muted)
                 }
                 ForEach(model.library.bindings, id: \.key) { item in
                     HStack {
@@ -288,28 +292,23 @@ struct SettingsView: View {
                             }
                         }
                         Spacer()
-                        Button("清除") { model.clearBinding(item.key) }
+                        Button("清除") { removal = .binding(item.key) }
+                            .accessibilityLabel("清除「\(name(item.key))」的绑定")
                     }
                 }
             }
-            settingsCard("观察记录") {
+            settingsSection("观察记录") {
                 HStack(spacing: 10) {
                     Label("本机会话", systemImage: "clock.arrow.circlepath")
                     Text("\(model.library.visits.count) / 100").monospacedDigit().foregroundStyle(Ink.muted)
                     Spacer()
-                    Button("清除观察记录") {
-                        model.library.visits.removeAll()
-                        model.baseline = nil
-                        model.summaries.removeAll()
-                    }.disabled(model.library.visits.isEmpty)
+                    Button("清除观察记录…") { removal = .visits }.disabled(model.library.visits.isEmpty)
                 }.help("保存最近 100 条会话的工作树和提交哈希，清除后从下一次访问开始比较")
             }
-            settingsCard("本机记录文件") {
+            settingsSection("本机记录文件") {
                 if let warning = model.storeWarning { ReadIssue(message: warning) }
-                LabeledContent("记录文件") {
-                    Text(model.store.file.path).lineLimit(1).truncationMode(.middle)
-                        .font(Ink.caption).help(model.store.file.path).textSelection(.enabled)
-                }
+                Text(model.store.file.path).lineLimit(1).truncationMode(.middle)
+                    .font(Ink.caption).help(model.store.file.path).textSelection(.enabled)
             }
         }
     }
@@ -333,7 +332,9 @@ struct SettingsView: View {
                         }
                     Spacer()
                     if checking { ProgressView().controlSize(.small) }
-                    Button("清空") { model.diagnostics = DiagnosticLog() }.buttonStyle(ScopeButtonStyle(compact: true))
+                    Button("清空") { model.diagnostics = DiagnosticLog() }
+                        .buttonStyle(ScopeButtonStyle(compact: true)).disabled(model.diagnostics.events.isEmpty)
+                        .accessibilityLabel("清空本机诊断记录")
                     Button("运行自检") {
                         checking = true
                         Task {
@@ -359,9 +360,9 @@ struct SettingsView: View {
                         }.font(.system(size: 13.5))
                     }.frame(maxHeight: 156)
                 }
-                Text("最近 100 条仅保存在内存中。首次读取耗时从发现路由起算，不含客户端写入延迟。")
-                    .font(.system(size: 13)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            }.padding(17).island()
+                Text("最近 100 条 · 仅保存在内存中").font(Ink.caption).foregroundStyle(Ink.muted)
+                    .help("首次读取耗时从发现路由起算，不含客户端写入延迟。")
+            }.padding(.horizontal, 3)
             VStack(spacing: 0) {
                 eventRow(nil).foregroundStyle(Ink.muted).background(Ink.inset)
                 Hairline()
@@ -376,9 +377,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-            }.island()
-            Text("自然切换本地会话后，可核对匿名会话和工作树编号。自检只反映检查时的结果。")
-                .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 8)
+            }
         }.padding(.bottom, 14)
     }
 
@@ -399,6 +398,15 @@ struct SettingsView: View {
     }
 }
 
+private struct SettingSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name).font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Ink.muted).frame(width: 20).accessibilityHidden(true)
+    }
+}
+
 private struct SettingsSwitch: View {
     let title: String
     let detail: String
@@ -407,7 +415,7 @@ private struct SettingsSwitch: View {
     var showDetail = false
     var body: some View {
         HStack(spacing: 12) {
-            SymbolTile(symbol: icon, tone: value ? Ink.branch : Ink.muted, side: 30)
+            SettingSymbol(name: icon)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Ink.main)
                 if showDetail {
@@ -416,7 +424,7 @@ private struct SettingsSwitch: View {
             }
             Spacer(minLength: 4)
             ScopeSwitch(title: title, detail: detail, value: $value).frame(width: 42, height: 25)
-        }.padding(.horizontal, 15).padding(.vertical, 10).help(detail)
+        }.padding(.horizontal, 2).padding(.vertical, 8).help(detail)
     }
 }
 

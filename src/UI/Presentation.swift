@@ -48,6 +48,8 @@ extension Worktree {
 
     func relativeName(to folder: String?) -> String {
         if let folder {
+            let folder = WorkspaceScope.stablePath(folder)
+            let root = WorkspaceScope.stablePath(root)
             let prefix = folder.hasSuffix("/") ? folder : folder + "/"
             if root.hasPrefix(prefix) { return String(root.dropFirst(prefix.count)).singleLine }
             if root != folder, !folder.hasPrefix(root + "/") {

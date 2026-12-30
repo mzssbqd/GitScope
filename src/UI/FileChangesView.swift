@@ -80,7 +80,7 @@ struct FileChangesView: View {
                     } else {
                         HStack(spacing: 0) {
                             files(compact: false)
-                                .frame(width: min(300, max(228, proxy.size.width * 0.265)))
+                                .frame(width: min(310, max(208, proxy.size.width * 0.26)))
                                 .background(Ink.canvas)
                             Hairline(vertical: true)
                             diff.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -132,7 +132,7 @@ struct FileChangesView: View {
                     Text("\(items.count)").font(Ink.caption).monospacedDigit()
                         .foregroundStyle(Ink.muted).fixedSize().help("当前列表的改动文件数")
                 }
-            }.padding(.horizontal, 13).frame(height: 52)
+            }.padding(.horizontal, 10).frame(height: 44)
             if items.isEmpty {
                 if completed == query {
                     Text("没有匹配的文件").font(.system(size: 14)).foregroundStyle(Ink.muted)
@@ -233,20 +233,20 @@ private struct DiffPane: View {
                     .textSelection(.enabled).help(change.displayPath)
                 Spacer(minLength: 0)
                 if partial {
-                    HStack(spacing: 2) {
-                        ScopeChoice(label: change.alsoUntracked ? "未跟踪" : "未暂存", selected: !staged) {
-                            browser.cachedPatch = false
-                        }
-                        ScopeChoice(label: "已暂存", selected: staged) { browser.cachedPatch = true }
-                    }.padding(3).frame(width: 137).background(Ink.inset, in: RoundedRectangle(cornerRadius: 10))
+                    Picker("差异范围", selection: $browser.cachedPatch) {
+                        Text(change.alsoUntracked ? "未跟踪" : "未暂存").tag(false)
+                        Text("已暂存").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .help("切换工作目录和暂存区的差异")
                 } else if !wide {
-                    ScopeBadge(text: change.description, color: change.status.color)
+                    Text(change.description).font(Ink.caption).foregroundStyle(change.status.color)
+                        .lineLimit(1).fixedSize().help(change.description)
                 }
                 if wide, case .patch(let patch) = content {
                     Hairline(vertical: true).frame(height: 19).padding(.horizontal, 3)
                     controls(patch, expanded: false)
                 }
-            }.padding(.horizontal, 16).frame(height: 52)
+            }.padding(.horizontal, 13).frame(height: 44)
             Hairline()
             switch content {
             case nil:
@@ -308,7 +308,7 @@ private struct DiffPane: View {
         let page = min(currentPage, max(0, count - 1))
         return VStack(alignment: .leading, spacing: 0) {
             if !wide {
-                controls(patch, expanded: true).padding(.horizontal, 14).frame(height: 44)
+                controls(patch, expanded: true).padding(.horizontal, 12).frame(height: 34)
             }
             if count > 0 {
                 DiffTextView(patch: patch, request: request, page: page, raw: raw, size: preferences.readingSize)
@@ -361,7 +361,7 @@ private struct DiffTextView: NSViewRepresentable {
         editor.isHorizontallyResizable = true
         editor.isVerticallyResizable = true
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.textContainerInset = NSSize(width: 12, height: 12)
+        editor.textContainerInset = NSSize(width: 4, height: 7)
         editor.textContainer?.widthTracksTextView = false
         editor.textContainer?.containerSize = editor.maxSize
         editor.layoutManager?.allowsNonContiguousLayout = true
@@ -380,7 +380,7 @@ private struct DiffTextView: NSViewRepresentable {
         editor.size = size
         editor.scheme = scheme
         let format = NSMutableParagraphStyle()
-        format.minimumLineHeight = size.code + 10
+        format.minimumLineHeight = size.code + 7
         format.lineBreakMode = .byClipping
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: size.code, weight: .regular),
@@ -402,15 +402,15 @@ private struct DiffTextView: NSViewRepresentable {
         let lines = patch.layout.lines[start..<min(patch.layout.lines.count, start + Self.pageLength)]
         let width = max(2, String(lines.map { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0).count)
         let lineColor = NSColor(Ink.subtle)
-        let plus = NSColor.scope(0xe6ffec, 0x12261e)
-        let minus = NSColor.scope(0xffebe9, 0x301a20)
+        let plus = NSColor.scope(0xe7f8ed, 0x153123)
+        let minus = NSColor.scope(0xffedeb, 0x3a2226)
         let hunk = NSColor(Ink.inset)
         func column(_ n: Int?) -> String {
             let label = n.map(String.init) ?? ""
             return String(repeating: " ", count: max(0, width - label.count)) + label
         }
-        let addedGutter = NSColor.scope(0xccffd8, 0x1b4726)
-        let removedGutter = NSColor.scope(0xffcecb, 0x56222a)
+        let addedGutter = NSColor.scope(0xcdf0da, 0x1b4726)
+        let removedGutter = NSColor.scope(0xffd6d2, 0x56222a)
         for line in lines {
             var style = attrs
             switch line.kind {

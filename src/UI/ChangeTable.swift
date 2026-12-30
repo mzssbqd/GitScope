@@ -21,8 +21,8 @@ struct ChangeTable: NSViewRepresentable {
         table.style = .fullWidth
         table.backgroundColor = .clear
         scroll.drawsBackground = false
-        table.rowHeight = 54
-        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.rowHeight = 44
+        table.intercellSpacing = NSSize(width: 0, height: 1)
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = false
         table.usesAutomaticRowHeights = false
@@ -102,9 +102,9 @@ struct ChangeTable: NSViewRepresentable {
 private final class ChangeRow: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override func drawSelection(in dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 8, dy: 0)
+        let rect = bounds.insetBy(dx: 5, dy: 0)
         NSColor(Ink.selected).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
         NSColor(Ink.indigo).setFill()
         let bar = NSRect(x: rect.minX, y: rect.midY - 11, width: 3, height: 22)
         NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
@@ -119,11 +119,11 @@ private final class ChangeCell: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         title.lineBreakMode = .byTruncatingMiddle
-        title.font = .systemFont(ofSize: 14, weight: .medium)
+        title.font = .systemFont(ofSize: 13, weight: .medium)
         title.textColor = NSColor(Ink.main)
         subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.font = .systemFont(ofSize: 12, weight: .regular)
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        subtitle.font = .systemFont(ofSize: 11.5, weight: .regular)
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
         addSubview(icon)
         addSubview(title)
         addSubview(subtitle)
@@ -135,10 +135,10 @@ private final class ChangeCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let width = max(0, bounds.width - 62)
-        title.frame = CGRect(x: 45, y: 6, width: width, height: 20)
-        subtitle.frame = CGRect(x: 45, y: 28, width: width, height: 18)
-        icon.frame = CGRect(x: 17, y: 15, width: 22, height: 22)
+        let width = max(0, bounds.width - 49)
+        title.frame = CGRect(x: 36, y: 4, width: width, height: 18)
+        subtitle.frame = CGRect(x: 36, y: 22, width: width, height: 17)
+        icon.frame = CGRect(x: 12, y: 12, width: 19, height: 20)
     }
 
     override var isFlipped: Bool { true }
@@ -152,7 +152,7 @@ private final class ChangeCell: NSTableCellView {
         icon.contentTintColor = NSColor(status.color)
         subtitle.textColor = NSColor(status.color)
         needsDisplay = true
-        toolTip = path
+        toolTip = path + "\n" + subtitle.stringValue
         setAccessibilityLabel(path + "，" + subtitle.stringValue)
     }
 }

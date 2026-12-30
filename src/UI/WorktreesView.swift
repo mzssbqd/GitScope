@@ -24,8 +24,10 @@ struct RelatedTreesView: View {
             let width = min(400, geometry.size.width * 0.32)
             let visible = rows
             VStack(alignment: .leading, spacing: 0) {
-                ProjectUsageBar(usage: board.usage)
-                Hairline()
+                if !board.trees.isEmpty {
+                    ProjectUsageBar(usage: board.usage)
+                    Hairline()
+                }
                 if board.listings.count > 6 || !search.isEmpty {
                     ScopeSearch(placeholder: "搜索工作树、分支或会话", query: $search)
                         .frame(maxWidth: 300).padding(.horizontal, 20).padding(.vertical, 10)

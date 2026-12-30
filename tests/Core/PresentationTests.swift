@@ -86,6 +86,43 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(graph.selected)
     }
 
+    @MainActor
+    func testRepeatedGraphSelectionClosesAndReleasesTheInspector() {
+        let reader = HistoryReader()
+        let commit = Commit(hash: "0123456789", parents: [], author: "A", date: .now, subject: "initial")
+        reader.toggle(commit)
+        XCTAssertEqual(reader.selected?.hash, commit.hash)
+        reader.details = CommitDetails(body: "", files: [], truncated: false)
+        reader.detailError = "stale"
+        reader.toggle(commit)
+        XCTAssertNil(reader.selected)
+        XCTAssertNil(reader.detailError)
+        XCTAssertNil(reader.details)
+    }
+
+    func testHistorySwitchesToCompactRowsBeforeTextColumnsCollide() {
+        for size in ReadingSize.allCases {
+            let scale = size.title / 16
+            for lanes in [1, 4, 9, 100] {
+                var hasColumns = false
+                for width in stride(from: 550.0, through: 1500.0, by: 7.0) {
+                    let layout = HistoryColumns(width: width, lanes: lanes, size: size)
+                    if layout.usesColumns {
+                        let remaining = layout.available - layout.authorWidth - layout.hashWidth - layout.timeWidth - 30
+                        XCTAssertGreaterThan(remaining, 350 * scale)
+                        XCTAssertFalse(layout.shortDate || layout.separateRefs)
+                        hasColumns = true
+                    } else {
+                        XCTAssertFalse(hasColumns)
+                    }
+                }
+                XCTAssertTrue(hasColumns)
+            }
+        }
+        XCTAssertTrue(HistoryColumns(width: 1080, lanes: 2, size: .normal).usesColumns)
+        XCTAssertFalse(HistoryColumns(width: 780, lanes: 2, size: .normal).usesColumns)
+    }
+
     func testDenseHistoryReservesSpaceForLabelsAndAlignsEveryRow() {
         for size in ReadingSize.allCases {
             for width in stride(from: 550.0, through: 1250.0, by: 10.0) {
@@ -245,6 +282,13 @@ final class PresentationTests: XCTestCase {
         let title = "应用服务模块-开发环境-分支甲"
         XCTAssertEqual(title.shortened(to: 7), "应用服…分支甲")
         XCTAssertEqual("短".shortened(to: 6), "短")
+    }
+
+    func testRelativeTitlesNormalizeTheMacOSPrivateDirectoryAlias() {
+        let tree = Worktree(root: "/tmp/Projects/App", gitDir: "/tmp/Projects/App/.git",
+                            commonDir: "/tmp/Projects/App/.git")
+        XCTAssertEqual(tree.relativeName(to: "/private/tmp/Projects"), "App")
+        XCTAssertEqual(tree.relativeName(to: "/private/tmp/Projects/Other"), "…/Projects/App")
     }
 
     func testSameNamedWorktreesExposeContainingFoldersEvenOnTheSameCommit() {
