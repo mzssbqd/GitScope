@@ -13,13 +13,16 @@ GitScope/
 │   │   ├── ScopeModel.swift      前台信号、选择序号、解析、固定与恢复
 │   │   ├── ScopeRefresh.swift    缓存消费、监听、历史比较和界面更新
 │   │   ├── ActivityBoard.swift   当前仓库的工作树清单和正在修改的会话
+│   │   ├── UsageBoard.swift      工作树页的统计时段、展开状态及异步读取
 │   │   ├── LibraryActions.swift  手动绑定、项目组和扫描范围管理
 │   │   ├── Diagnostics.swift     本机自检及显式登录项操作
 │   │   └── BundleCheck.swift     解压成品的非激活隔离验收入口
 │   ├── Core/
+│   │   ├── TokenUsage.swift      累计读数、派生基线、时段增量和分组汇总
 │   │   └── Models.swift          会话、工作树、绑定、状态、提交和解析结果
 │   ├── Codex/                    只读 SQLite 适配器、所有者范围及窗口证据
 │   │   ├── SessionIndex.swift    按当前任务的近期编辑路径核对工作树
+│   │   ├── TokenLogReader.swift  按账户、工作树和标识筛选本地 JSONL 并读取用量
 │   │   └── WorktreeActivity.swift 按任务状态、近期事件及实际工作树核对并行会话
 │   ├── Workspace/                工作树归属、移交判断及有界目录扫描
 │   ├── Git/                      系统 Git 进程、输出解析与只读查询
@@ -31,6 +34,7 @@ GitScope/
 │   │   ├── Presentation.swift    状态栏文案、路径与数量展示
 │   │   ├── OverviewView.swift    主导航、仓库列表、查看目标和会话选择
 │   │   ├── WorktreesView.swift   工作树列表、当前会话名和 Git 改动数
+│   │   ├── TokenUsageView.swift  项目用量和分工作树的会话统计
 │   │   ├── PopoverView.swift     会话依据、文件预览、提交小图和候选选择
 │   │   ├── HistoryView.swift     提交范围、分页、搜索与详情
 │   │   ├── ChangeTable.swift     原生文件列表与行复用
@@ -59,7 +63,8 @@ GitScope/
 4. `RefreshCoordinator` 合并工作树读取，限制并发并优先处理当前选择。`GitProcess` 统一约束所有 Git 子进程。`RequestLedger` 在返回主线程时再次匹配选择序号、目标和请求号。文件事件在后台按路径合并，共用引用的工作树一起失效。
 5. `PopoverView` 只使用当前选择已核验的快照。点击改动路径或提交标题时，`AppDelegate.openPreview` 按工作树、原始路径字节或完整哈希再次核对目标。`OverviewView` 的 `BrowserState` 自动跟随单个已确认目标，手动浏览其他仓库时保持查看位置。收起仓库列表后，`ScopeRefresh` 不再刷新整个项目列表。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryReader` 固定当前 HEAD 或一组本地分支起点，每次读取 60 条提交。搜索保留图的父子连线，提交详情按需加载。
 6. 仅在「工作树」页，`ActivityBoard` 用独立的 `CodexAdapter` 每三秒核对一次会话。`WorktreeActivity` 核对每个候选会话的最新任务，`SessionIndex` 按最近 90 秒内成功编辑的路径匹配工作树，排除切换分支前的编辑。界面按工作树列出会话名，换页、切换仓库或关窗时清空。
-7. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
+7. 进入工作树页后，UsageBoard 每 15 秒独立复核用量。CodexAdapter 先限定同账户、同项目的会话标识，TokenLogReader 只打开标识匹配的日志，校验文件首行后读取累计用量。切换时段时复用未变文件的计数，切换仓库、关窗或换页会清除缓存。
+8. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
 
 ## 隔离验收选项
 

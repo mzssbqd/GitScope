@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Each checkout occupies one row. A session name is text, with no drill-down.
+/// Editing evidence stays visible while token details expand inside the matching checkout.
 struct RelatedTreesView: View {
     let model: ScopeModel
     let snapshot: GitSnapshot
@@ -21,14 +21,16 @@ struct RelatedTreesView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(420, geometry.size.width * 0.42)
+            let width = min(400, geometry.size.width * 0.32)
             let visible = rows
             VStack(alignment: .leading, spacing: 0) {
+                ProjectUsageBar(usage: board.usage)
+                Hairline()
                 if board.listings.count > 6 || !search.isEmpty {
                     ScopeSearch(placeholder: "搜索工作树、分支或会话", query: $search)
                         .frame(maxWidth: 300).padding(.horizontal, 20).padding(.vertical, 10)
                 }
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     HStack(spacing: 8) {
                         Text("工作树")
                         if board.loading { ProgressView().controlSize(.mini) }
@@ -41,9 +43,11 @@ struct RelatedTreesView: View {
                         Text("正在修改的会话").help("仅显示仍在执行且最近 90 秒内在此工作树完成过编辑的 Codex 会话")
                     }
                     Spacer(minLength: 0)
-                    Text("Git 改动")
+                    Text(board.usage.period == .all ? "Token 累计" : "Token 增量")
+                        .frame(width: 112, alignment: .trailing)
+                    Text("Git 改动").frame(width: 88, alignment: .trailing)
                 }.font(Ink.caption).foregroundStyle(Ink.muted)
-                    .padding(.horizontal, 24).frame(height: 46).background(Ink.canvas)
+                    .padding(.horizontal, 18).frame(height: 32).background(Ink.canvas)
                 Hairline()
                 if let error = board.inventoryError {
                     VStack(spacing: 12) {
@@ -61,7 +65,12 @@ struct RelatedTreesView: View {
                                 WorktreeRow(row: row, tree: tree, current: tree == snapshot.tree,
                                             editors: tree.flatMap { board.editors[$0] } ?? [],
                                             width: width, model: model, browser: browser)
-                                Hairline().padding(.horizontal, 22)
+                                if let tree, board.usage.openTrees.contains(tree),
+                                   let group = board.usage.report?.worktrees[tree] {
+                                    WorktreeUsageDetail(group: group, activity: board.activity,
+                                                       period: board.usage.period, width: geometry.size.width)
+                                }
+                                Hairline().padding(.horizontal, 18)
                             }
                         }
                     }
@@ -91,7 +100,7 @@ private struct WorktreeRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Button {
                 if let tree { browser.select(tree, model: model) }
             } label: {
@@ -117,7 +126,8 @@ private struct WorktreeRow: View {
                     ForEach(editors) { editor in
                         let name = browser.board.name(of: editor).singleLine
                         HStack(spacing: 8) {
-                            Circle().fill(Ink.success).frame(width: 7, height: 7)
+                            Image(systemName: "pencil.line").font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Ink.green)
                             Text(name).lineLimit(1).truncationMode(.middle)
                                 .font(.system(size: 14, weight: .medium)).help(name)
                         }.accessibilityElement(children: .ignore)
@@ -126,8 +136,12 @@ private struct WorktreeRow: View {
                 }
             }
             Spacer(minLength: 0)
-            status.fixedSize()
-        }.padding(.vertical, 14).padding(.horizontal, 24).frame(minHeight: 74)
+            Group {
+                if let tree { WorktreeUsageButton(tree: tree, usage: browser.board.usage) }
+                else { Text("—").foregroundStyle(Ink.subtle) }
+            }.frame(width: 112, alignment: .trailing)
+            status.frame(width: 88, alignment: .trailing).lineLimit(1).minimumScaleFactor(0.8)
+        }.padding(.vertical, 10).padding(.horizontal, 18).frame(minHeight: 60)
             .contentShape(Rectangle())
             .task(id: tree) {
                 if let tree, tree != model.browsing, !model.showingSidebar {

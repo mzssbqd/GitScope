@@ -1,0 +1,116 @@
+import XCTest
+
+final class TokenUsageTests: XCTestCase {
+    private let end = Date(timeIntervalSince1970: 1_800_000_000)
+    private let main = Worktree(root: "/main", gitDir: "/main/.git", commonDir: "/main/.git")
+    private let linked = Worktree(root: "/linked", gitDir: "/main/.git/worktrees/linked", commonDir: "/main/.git")
+
+    private func sample(_ offset: Double, _ n: Int64, cache: Int64? = nil) -> TokenSample {
+        TokenSample(time: end.addingTimeInterval(offset),
+                    counts: TokenCounts(input: 10 * n, cached: cache ?? (7 * n),
+                                        output: 2 * n, reasoning: n, total: 12 * n))
+    }
+
+    private func measure(_ samples: [TokenSample]) throws -> TokenMeasurement? {
+        try TokenLog(samples: samples).measure(from: end.addingTimeInterval(-60), through: end, parentLog: nil)
+    }
+
+    func testRecordedZeroAndMissingAreDistinct() throws {
+        XCTAssertNil(try measure([]))
+        let zero = try XCTUnwrap(measure([sample(-1, 0)]))
+        XCTAssertEqual(zero.period, TokenCounts())
+        XCTAssertNil(zero.period.cacheRate)
+        XCTAssertNil(try measure([sample(1, 1)]))
+    }
+
+    func testWindowUsesPriorCumulativeReadingAndBothBoundaryEvents() throws {
+        let result = try XCTUnwrap(measure([sample(-120, 3), sample(-60, 4), sample(-5, 4),
+                                            sample(0, 5), sample(1, 9)]))
+        XCTAssertEqual(result.lifetime, sample(0, 5).counts)
+        XCTAssertEqual(result.period, sample(0, 2).counts)
+        XCTAssertEqual(result.period.uncached, 6)
+        XCTAssertEqual(result.period.cacheRate, 0.7)
+        XCTAssertEqual(result.period.reasoning, 2)
+        XCTAssertEqual(result.first, end.addingTimeInterval(-120))
+        XCTAssertEqual(result.last, end)
+    }
+
+    func testResetStartsNewSeriesEvenAcrossPeriodBoundary() throws {
+        let result = try XCTUnwrap(measure([sample(-61, 80), sample(-59, 1), sample(-10, 3),
+                                            sample(-4, 0), sample(-1, 4)]))
+        XCTAssertEqual(result.lifetime, sample(0, 87).counts)
+        XCTAssertEqual(result.period, sample(0, 7).counts)
+        XCTAssertEqual(result.resets, 2)
+    }
+
+    func testInconsistentCounterDoesNotDuplicatePreviousUsage() throws {
+        let result = try XCTUnwrap(measure([sample(-80, 5), sample(-20, 6, cache: 0), sample(-10, 8)]))
+        XCTAssertTrue(result.partial)
+        XCTAssertEqual(result.period, sample(0, 3).counts)
+        XCTAssertFalse(TokenCounts(input: 1, cached: 2, total: 1).valid)
+        XCTAssertFalse(TokenCounts(output: 1, reasoning: 2, total: 1).valid)
+        XCTAssertFalse(TokenCounts(input: 3, total: 1).valid)
+        XCTAssertFalse(TokenCounts(input: -1).valid)
+        var large = TokenCounts(input: .max, total: .max)
+        XCTAssertThrowsError(try large.add(sample(0, 1).counts))
+    }
+
+    func testForkReplayedAtNewTimesExcludesParentAndGrandparent() throws {
+        let parent = TokenLog(samples: [sample(-300, 1), sample(-200, 7), sample(-20, 12)])
+        let child = TokenLog(created: end.addingTimeInterval(-90), parent: "p",
+                             samples: [sample(-89, 1), sample(-88, 7), sample(-30, 10)])
+        let result = try XCTUnwrap(child.measure(from: .distantPast, through: end, parentLog: parent))
+        XCTAssertEqual(result.period, sample(0, 3).counts)
+        XCTAssertFalse(result.estimatedBaseline)
+        XCTAssertEqual(result.first, end.addingTimeInterval(-30))
+        let grandchild = TokenLog(created: end.addingTimeInterval(-25), parent: "child",
+                                  samples: [sample(-23, 10), sample(-1, 12)])
+        let next = try XCTUnwrap(grandchild.measure(from: .distantPast, through: end, parentLog: child))
+        XCTAssertEqual(next.lifetime, sample(0, 2).counts)
+    }
+
+    func testForkFallbackAndExplicitIndependentCounter() throws {
+        let child = TokenLog(created: end.addingTimeInterval(-80), parent: "outside",
+                             samples: [sample(-40, 5), sample(-20, 8)])
+        let estimated = try XCTUnwrap(child.measure(from: .distantPast, through: end, parentLog: nil))
+        XCTAssertEqual(estimated.period, sample(0, 3).counts)
+        XCTAssertTrue(estimated.estimatedBaseline)
+        let parent = TokenLog(samples: [sample(-120, 100)])
+        let fresh = try XCTUnwrap(child.measure(from: .distantPast, through: end, parentLog: parent))
+        XCTAssertEqual(fresh.lifetime, sample(0, 8).counts)
+        XCTAssertFalse(fresh.estimatedBaseline)
+        let historical = TokenLog(created: end.addingTimeInterval(-30), parent: "elsewhere",
+                                  samples: [sample(-80, 1), sample(-40, 5), sample(-20, 2)])
+        let reset = try XCTUnwrap(historical.measure(from: .distantPast, through: end, parentLog: nil))
+        XCTAssertEqual(reset.lifetime, sample(0, 2).counts)
+        XCTAssertEqual(reset.resets, 1)
+    }
+
+    func testOneIDOneCheckoutAndWeightedCacheRate() throws {
+        let a = TokenSession(id: "a", cwd: main.root, tree: main, name: "相同名称", archived: true)
+        let b = TokenSession(id: "b", cwd: linked.root, tree: linked, name: "相同名称", archived: false)
+        let c = TokenSession(id: "c", cwd: linked.root, tree: linked, name: "缺失", archived: false)
+        let report = try TokenReport(sessions: [a, b, c, a], logs: [
+            "a": TokenLog(samples: [sample(-3700, 1, cache: 0), sample(-1, 2, cache: 0)]),
+            "b": TokenLog(samples: [sample(-1, 3, cache: 30)])
+        ], period: .hour, now: end)
+        XCTAssertEqual(report.project.sessions.count, 3)
+        XCTAssertEqual(report.project.covered, 2)
+        XCTAssertEqual(report.project.measurement?.lifetime.total, 60)
+        XCTAssertEqual(report.project.measurement?.period.total, 48)
+        XCTAssertEqual(report.project.measurement?.period.cacheRate, 0.75)
+        XCTAssertEqual(report.worktrees[main]?.measurement?.period.total, 12)
+        XCTAssertEqual(report.worktrees[linked]?.measurement?.period.total, 36)
+        XCTAssertEqual(report.worktrees[linked]?.covered, 1)
+    }
+
+    func testTodayUsesLocalCalendarAndRollingWindowsUseRealHours() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        XCTAssertEqual(TokenPeriod.today.start(at: end, calendar: calendar), calendar.startOfDay(for: end))
+        XCTAssertEqual(end.timeIntervalSince(TokenPeriod.day.start(at: end)), 86_400)
+        XCTAssertEqual(end.timeIntervalSince(TokenPeriod.week.start(at: end)), 604_800)
+        XCTAssertEqual(end.timeIntervalSince(TokenPeriod.month.start(at: end)), 2_592_000)
+        XCTAssertEqual(TokenPeriod.all.start(at: end), .distantPast)
+    }
+}

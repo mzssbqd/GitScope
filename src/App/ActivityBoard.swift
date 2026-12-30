@@ -26,17 +26,20 @@ final class ActivityBoard {
 
     private(set) var listings: [TreeListing] = []
     private(set) var trees: [Worktree] = []
-    private(set) var editors: [Worktree: [WorktreeEditor]] = [:]
+    let usage = UsageBoard()
+    private(set) var activity = SessionActivity()
+    var editors: [Worktree: [WorktreeEditor]] { activity.editors }
     private(set) var loading = false
     private(set) var inventoryError: String?
     private(set) var sessionError: String?
     @ObservationIgnored private var generation = 0
 
-    func clear() {
+    func clear(keepingDisclosure: Bool = false) {
         generation &+= 1
+        usage.clear(keepingDisclosure: keepingDisclosure)
         listings = []
         trees = []
-        editors = [:]
+        activity = SessionActivity()
         inventoryError = nil
         sessionError = nil
         loading = false
@@ -54,9 +57,9 @@ final class ActivityBoard {
 
     func observe(_ request: Request, model: ScopeModel) async {
         guard !Task.isCancelled else { return }
-        clear()
+        clear(keepingDisclosure: true)
         let token = generation
-        defer { if token == generation { clear() } }
+        defer { if token == generation { clear(keepingDisclosure: true) } }
         let reader = model.reader.makeActivityReader()
         loading = true
         var nextInventory = 0.0
@@ -68,7 +71,7 @@ final class ActivityBoard {
                 try Task.checkCancellation()
                 guard token == generation else { return }
                 if nextInventory <= now || current != stamps {
-                    if current != stamps { editors = [:] }
+                    if current != stamps { activity = SessionActivity() }
                     let inventory = try await model.resolver.repositoryInventory([request.tree], options: request.options)
                     try Task.checkCancellation()
                     let verified = inventory.trees.filter { !$0.isBare && model.library.allows($0) }
@@ -76,14 +79,14 @@ final class ActivityBoard {
                     try Task.checkCancellation()
                     guard token == generation else { return }
                     if listings != inventory.listings { listings = inventory.listings }
-                    if trees != verified { editors = [:]; trees = verified }
+                    if trees != verified { activity = SessionActivity(); trees = verified }
                     inventoryError = nil
                     nextInventory = now + 30
                 }
-                let result: [Worktree: [WorktreeEditor]]
+                let result: SessionActivity
                 do {
                     guard let reader else { throw CodexReadError.unavailable }
-                    result = try await reader.editors(in: trees, bindings: request.bindings,
+                    result = try await reader.activity(in: trees, bindings: request.bindings,
                                                       exclusions: request.options.excludedNames,
                                                       visits: model.library.visits.map(\.selection.key))
                 } catch let error as CodexReadError { throw error }
@@ -93,23 +96,23 @@ final class ActivityBoard {
                 try Task.checkCancellation()
                 guard token == generation else { return }
                 guard latest == stamps else {
-                    editors = [:]
+                    activity = SessionActivity()
                     nextInventory = 0
                     try await Task.sleep(for: .milliseconds(200))
                     continue
                 }
                 // Only the browsed and followed trees receive filesystem events.
                 // Keep sibling counts current during edits and once more when editing stops.
-                for tree in Set(editors.keys).union(result.keys) where tree != request.tree &&
+                for tree in Set(editors.keys).union(result.editors.keys) where tree != request.tree &&
                     !model.focus.targets.contains(tree) && !model.loading.contains(tree) {
-                    model.request(tree, priority: false, maxAge: result[tree] == editors[tree] ? 6 : 0)
+                    model.request(tree, priority: false, maxAge: result.editors[tree] == editors[tree] ? 6 : 0)
                 }
-                if result != editors { editors = result }
+                if result != activity { activity = result }
                 sessionError = nil
             } catch is CancellationError { return }
             catch {
                 guard !Task.isCancelled, token == generation else { return }
-                editors = [:]
+                activity = SessionActivity()
                 if let error = error as? CodexReadError {
                     sessionError = error.localizedDescription
                 } else {

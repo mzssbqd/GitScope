@@ -596,6 +596,21 @@ def concurrent_sessions(client, fixture, destination):
         history.close()
 
 
+def usage_log(meta, thread, root, samples, archived=False):
+    folder = meta / ("archived_sessions" if archived else "sessions/2026/12/25")
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / ("rollout-check-%s.jsonl" % thread)
+    lines = [dict(type="session_meta", payload=dict(cwd=str(root), id=thread))]
+    for age, inputs, cached, outputs in samples:
+        usage = dict(input_tokens=inputs, cached_input_tokens=cached, output_tokens=outputs,
+                     reasoning_output_tokens=outputs // 4, total_tokens=inputs + outputs)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age))
+        lines.append(dict(type="event_msg", timestamp=stamp,
+                          payload=dict(type="token_count", info=dict(total_token_usage=usage))))
+    path.write_text("".join(json.dumps(item) + "\n" for item in lines))
+    return path
+
+
 def current_editors(client, fixture, history, other, destination):
     """Only current edits appear in the worktree rows. Switching tabs releases the names."""
     db = fixture.thread_db
@@ -633,11 +648,39 @@ def current_editors(client, fixture, history, other, destination):
                            and [sorted(names) for names in r.get("worktreeEditors", [])]
                            == [sorted(main), sorted(linked)], timeout=15)
 
+    old = str(uuid.uuid4())
+    db.execute("INSERT INTO threads(id,cwd,name,archived) VALUES(?,?,?,1)", (old, str(fixture.a), "旧版布局"))
+    db.commit()
+    paths = [
+        usage_log(fixture.meta, fixture.ids["A"], fixture.a, [(7200, 400, 100, 50), (10, 900, 400, 100)]),
+        usage_log(fixture.meta, fixture.ids["A"], fixture.a, [(7200, 400, 100, 50)], archived=True),
+        usage_log(fixture.meta, old, fixture.a, [(8000, 200, 10, 10)], archived=True),
+        usage_log(fixture.meta, fixture.ids["H"], fixture.calendar, [(30, 300, 250, 50)]),
+        usage_log(fixture.meta, fixture.ids["B"], fixture.b, [(10, 10000, 500, 100)])]
+    before = [path.read_bytes() for path in paths]
     client.query("wide")
     client.query("related")
     client.query("library")
     check([main_name], [linked_name])
+    client.wait(lambda r: r.get("usageTotal") == 1560 and r["usageSessions"] == 4 and r["usageCovered"] == 3)
     capture(client, destination, "worktrees")
+    client.query("usage-hour")
+    client.query("usage-summary")
+    client.query("usage-first")
+    client.wait(lambda r: r.get("usagePeriod") == "近 1 小时" and r["usageExpanded"] and r["usageOpen"] == 1
+                and r["usageRows"] == [550, 350] and r["usageDelta"] == 900 and r["usageCached"] == 550)
+    capture(client, destination, "worktree-usage")
+    usage_log(fixture.meta, fixture.ids["H"], fixture.calendar, [(30, 300, 250, 50), (8, 320, 250, 50)])
+    client.query("usage-refresh")
+    client.wait(lambda r: r.get("usageTotal") == 1580 and r["usageDelta"] == 920
+                and r["usageExpanded"] and r["usageOpen"] == 1)
+    paths[3].write_bytes(before[3])
+    client.query("usage-all")
+    client.wait(lambda r: r.get("usagePeriod") == "全部记录" and r["usageRows"] == [1210, 350]
+                and r["usageDelta"] == r["usageTotal"] == 1560 and r["usageCached"] == 660)
+    assert before == [path.read_bytes() for path in paths]
+    client.query("usage-first")
+    client.query("usage-summary")
     record("A", "a2", 14, fixture.calendar / "Calendar.swift")
     check([main_name], [main_name, linked_name])
     capture(client, destination, "shared-worktree")
@@ -649,7 +692,7 @@ def current_editors(client, fixture, history, other, destination):
 
     client.query("overview")
     client.wait(lambda r: r.get("page") == "改动" and r.get("patch") and not r.get("worktreeEditors"))
-    assert client.query("memory")["activityRetained"] == 0
+    assert client.query("memory")["activityRetained"] == client.query("memory")["usageRetained"] == 0
     client.query("related")
     check([main_name], [], "feature/follow-up")
     client.query("manual-inspection")
@@ -665,11 +708,11 @@ def current_editors(client, fixture, history, other, destination):
     record("other", "b3", 15, fixture.calendar / "Calendar.swift")
     check([], ["检查编译环境"], "feature/follow-up")
     client.query("close")
-    assert client.query("memory")["activityRetained"] == 0
+    assert client.query("memory")["activityRetained"] == client.query("memory")["usageRetained"] == 0
     assert client.query("reopen")["page"] == "提交图"
     client.wait(lambda r: r.get("commits", 0) > 0 and not r["worktreeEditors"])
     client.query("close")
-    return dict(worktrees=2, simultaneousEdits=True, clearedOnFinish=True, clearedOnSwitch=True,
+    return dict(worktrees=2, usageVerified=True, simultaneousEdits=True, clearedOnFinish=True, clearedOnSwitch=True,
                 verifiedWithoutFocus=True, releasedOnTabChange=True, releasedOnClose=True, graphFirst=True)
 
 

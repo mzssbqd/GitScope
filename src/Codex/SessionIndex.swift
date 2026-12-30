@@ -7,6 +7,11 @@ struct WorktreeEditor: Equatable, Identifiable, Sendable {
     let name: String
 }
 
+struct SessionActivity: Equatable, Sendable {
+    var editors: [Worktree: [WorktreeEditor]] = [:]
+    var running: Set<String> = []
+}
+
 /// Only a completed edit in a still-running turn can place a name beside a worktree.
 /// File paths are discarded as soon as their containing worktree is known.
 enum SessionIndex {
@@ -33,17 +38,17 @@ enum SessionIndex {
         return SessionKey(profile: profile, id: id)
     }
 
-    static func editors(home: URL, threads: MetadataDatabase, owner: SessionKey, trees: [Worktree],
+    static func activity(home: URL, threads: MetadataDatabase, owner: SessionKey, trees: [Worktree],
                         bindings: [SessionBinding], exclusions: [String], now: Date) throws
-        -> [Worktree: [WorktreeEditor]] {
+        -> SessionActivity {
         let paths = ActivityPaths(trees: trees, exclusions: exclusions)
-        guard !paths.trees.isEmpty else { return [:] }
+        guard !paths.trees.isEmpty else { return SessionActivity() }
         let candidates = try candidates(threads, owner: owner, trees: paths.trees, bindings: bindings)
-        guard !candidates.isEmpty else { return [:] }
+        guard !candidates.isEmpty else { return SessionActivity() }
         let (history, url) = try WorktreeActivity.openHistory(home)
         try history.validate(table: "thread_items", columns: ["item_type", "item_json"])
         let timestamp = Int64(now.timeIntervalSince1970 * 1000)
-        var result = [Worktree: [WorktreeEditor]]()
+        var result = SessionActivity()
         try history.snapshot {
             for candidate in candidates {
                 try Task.checkCancellation()
@@ -61,10 +66,11 @@ enum SessionIndex {
                     continue
                 }
 
+                result.running.insert(id)
                 let edited = try editedTrees(history, thread: id, turn: turn, now: timestamp, paths: paths)
                 let name = session.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let editor = WorktreeEditor(id: session.key, name: name.isEmpty ? "未命名会话" : name)
-                for tree in edited { result[tree, default: []].append(editor) }
+                for tree in edited { result.editors[tree, default: []].append(editor) }
             }
         }
         guard try DatabaseIdentity(url: url) == history.identity else { throw CodexReadError.transitioning }
@@ -138,7 +144,7 @@ enum SessionIndex {
 }
 
 /// Resolve the deepest verified checkout without following symlinks into another project.
-private final class ActivityPaths {
+final class ActivityPaths {
     let trees: [Worktree]
     let roots: Set<String>
     let excluded: Set<String>

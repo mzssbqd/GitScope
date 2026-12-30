@@ -91,9 +91,25 @@ actor CodexAdapter {
     }
 
     /// Manual and pinned worktrees can show current editors even on a non-project route.
-    func editors(in trees: [Worktree], bindings: [SessionBinding], exclusions: [String],
-                 visits: [SessionKey] = [], now: Date = Date()) throws -> [Worktree: [WorktreeEditor]] {
-        guard !trees.isEmpty else { return [:] }
+    func activity(in trees: [Worktree], bindings: [SessionBinding], exclusions: [String],
+                 visits: [SessionKey] = [], now: Date = Date()) throws -> SessionActivity {
+        guard !trees.isEmpty else { return SessionActivity() }
+        return try withSessionOwner(bindings: bindings, visits: visits) { threads, owner in
+            try SessionIndex.activity(home: home, threads: threads, owner: owner, trees: trees,
+                                     bindings: bindings, exclusions: exclusions, now: now)
+        }
+    }
+
+    /// Select IDs first. The log reader never opens a file to discover its owner.
+    func tokenSources(in trees: [Worktree], bindings: [SessionBinding], exclusions: [String],
+                      visits: [SessionKey] = []) throws -> TokenSources {
+        try withSessionOwner(bindings: bindings, visits: visits) { threads, owner in
+            try TokenSources(home: home, threads: threads, owner: owner, trees: trees, exclusions: exclusions)
+        }
+    }
+
+    private func withSessionOwner<T>(bindings: [SessionBinding], visits: [SessionKey],
+                                     _ read: (MetadataDatabase, SessionKey) throws -> T) throws -> T {
         for _ in 0..<3 {
             try Task.checkCancellation()
             let reading = try readMetadata(force: true, checkName: false)
@@ -105,8 +121,7 @@ actor CodexAdapter {
                 owner = try SessionIndex.observedOwner(pair.threads, profile: profile,
                                                        keys: visits + bindings.map(\.key))
             } else { throw CodexReadError.unavailable }
-            let result = try SessionIndex.editors(home: home, threads: pair.threads, owner: owner,
-                                                  trees: trees, bindings: bindings, exclusions: exclusions, now: now)
+            let result = try read(pair.threads, owner)
             try Task.checkCancellation()
             guard try pair.versions() == reading.versions,
                   try DatabaseIdentity(url: pair.threadURL) == pair.threads.identity,
@@ -232,7 +247,7 @@ actor CodexAdapter {
         }
         guard route.hasPrefix("/local/") else {
             if ["/", "/new", "/chat", "/settings"].contains(route)
-                || ["/settings/", "/remote/", "/chat/"].contains(where: route.hasPrefix) {
+                || ["/settings/", "/remote/", "/chat/", "/dots/"].contains(where: route.hasPrefix) {
                 fallbackProfile = profile
                 return .inactive("当前页面没有可跟随的本地项目。")
             }

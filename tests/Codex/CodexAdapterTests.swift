@@ -162,7 +162,7 @@ final class CodexAdapterTests: XCTestCase {
             try setRoute(value)
             try await expectUncertain()
         }
-        for page in ["/", "/settings", "/settings/app", "/chat/1234", "/remote/\(first)"] {
+        for page in ["/", "/settings", "/settings/app", "/chat/1234", "/remote/\(first)", "/dots/example"] {
             try setRoute("\"\(page)\"")
             guard case .inactive = try await adapter.read(force: false) else { return XCTFail("应退出当前会话") }
         }
@@ -588,8 +588,8 @@ extension CodexAdapterTests {
 
     private func editors(_ trees: [Worktree], bindings: [SessionBinding] = [], exclusions: [String] = [],
                          visits: [SessionKey] = [], offset: Int64 = 0) async throws -> [Worktree: [WorktreeEditor]] {
-        try await adapter.editors(in: trees, bindings: bindings, exclusions: exclusions,
-                                  visits: visits, now: Date(timeIntervalSince1970: Double(Self.clock + offset)))
+        try await adapter.activity(in: trees, bindings: bindings, exclusions: exclusions,
+                                  visits: visits, now: Date(timeIntervalSince1970: Double(Self.clock + offset))).editors
     }
 
     private func addItem(_ db: FixtureStore, thread: String, order: Int, age: Int64 = 1, turn: String? = nil,
@@ -760,6 +760,9 @@ extension CodexAdapterTests {
         try addItem(history, thread: second, order: 1, path: main.root + "/file")
         try setRoute(#""/settings""#)
         let settings = try await editors([main], visits: [key])
+        try setRoute(#""/dots/example""#)
+        let fromDots = try await adapter.tokenSources(in: [main], bindings: [], exclusions: [], visits: [key])
+        XCTAssertEqual(Set(fromDots.sessions.map(\.id)), [first, second])
         XCTAssertEqual(settings[main]?.map(\.id.id), [second])
         guard case .inactive = try await adapter.read(force: false) else { return XCTFail("Unexpected focus") }
         try global.execute("UPDATE settings SET key='unrelated' WHERE scope='\(owner)'")
@@ -793,5 +796,120 @@ extension CodexAdapterTests {
         let foreign = "electron-owner-atoms:" + String(repeating: "b", count: 64)
         try global.execute("INSERT INTO settings VALUES('\(foreign)','unrelated','null')")
         try await expectUnavailable(key)
+    }
+}
+
+extension CodexAdapterTests {
+    private func logHeader(_ id: String, _ cwd: String, parent: String? = nil) -> String {
+        let fork = parent.map { #","forked_from_id":"\#($0)""# } ?? ""
+        return #"{"timestamp":"2026-12-25T12:00:00Z","type":"session_meta","payload":{"id":"\#(id)","cwd":"\#(cwd)"\#(fork)}}"# + "\n"
+    }
+
+    private func usageEvent(_ second: Int, _ input: Int) -> String {
+        #"{"type":"event_msg","timestamp":"2026-12-25T12:00:0\#(second).001Z","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":777},"total_token_usage":{"input_tokens":\#(input),"cached_input_tokens":\#(input / 2),"output_tokens":4,"reasoning_output_tokens":1,"total_tokens":\#(input + 4)}}}}"# + "\n"
+    }
+
+    @discardableResult
+    private func writeLog(_ id: String, body: String, archived: Bool = false) throws -> URL {
+        let folder = home.appendingPathComponent(archived ? "archived_sessions" : "sessions/2026/12/25")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("rollout-test-\(id).jsonl")
+        try Data(body.utf8).write(to: file)
+        return file
+    }
+
+    private func usage(_ trees: [Worktree], reader: TokenLogReader = TokenLogReader()) async throws -> TokenReport {
+        let sources = try await adapter.tokenSources(in: trees, bindings: [], exclusions: [])
+        return try await reader.report(for: sources, period: .all, now: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    func testTokenReaderCoversArchiveAndDeduplicatesCopiedLogs() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        try threads.execute("UPDATE threads SET archived=1,cwd='\(linked.root)' WHERE id='\(second)'")
+        let firstLine = logHeader(first, main.root)
+        let log = try writeLog(first, body: firstLine + usageEvent(1, 30) + usageEvent(2, 50))
+        let old = try writeLog(first, body: firstLine + usageEvent(1, 30), archived: true)
+        let archived = try writeLog(second, body: logHeader(second, linked.root) + usageEvent(3, 22), archived: true)
+        let files = [log, old, archived]
+        let contents = try files.map { try Data(contentsOf: $0) }
+        let report = try await usage([main, linked])
+        XCTAssertEqual(report.project.covered, 2)
+        XCTAssertEqual(report.project.measurement?.lifetime.total, 80)
+        XCTAssertEqual(report.worktrees[main]?.measurement?.lifetime.cached, 25)
+        XCTAssertEqual(report.worktrees[linked]?.measurement?.period.uncached, 11)
+        XCTAssertEqual(report.worktrees[linked]?.sessions.first?.session.archived, true)
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, contents)
+    }
+
+    func testTokenReaderIgnoresUnrelatedBodiesAndSurvivesIncompleteTail() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        let reader = TokenLogReader()
+        let noise = #"{"type":"response_item","payload":{"type":"token_count","text":"event_msg"}}"#
+        let message = String(repeating: "x", count: 1_200_000)
+        let line = logHeader(first, main.root) + usageEvent(1, 30) + noise + "\n" + message + "\n"
+        let url = try writeLog(first, body: line + String(usageEvent(2, 40).dropLast(10)))
+        let partial = try await usage([main], reader: reader)
+        XCTAssertEqual(partial.project.covered, 1)
+        XCTAssertEqual(partial.project.sessions.count, 2)
+        XCTAssertEqual(partial.project.measurement?.lifetime.total, 34)
+        XCTAssertEqual(partial.project.measurement?.partial, true)
+        try Data((line + usageEvent(2, 40).trimmingCharacters(in: .newlines)).utf8).write(to: url)
+        let complete = try await usage([main], reader: reader)
+        XCTAssertEqual(complete.project.measurement?.lifetime.total, 44)
+        try Data((logHeader(second, main.root) + usageEvent(1, 400)).utf8).write(to: url, options: .atomic)
+        let replaced = try await usage([main], reader: reader)
+        XCTAssertNil(replaced.project.measurement)
+        try FileManager.default.removeItem(at: url)
+        let gone = try await usage([main], reader: reader)
+        XCTAssertNil(gone.project.measurement)
+    }
+
+    func testTokenReaderRequiresExactOwnerPathAndHeaderAndRejectsLinks() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        try threads.execute("UPDATE threads SET creator_account_id='other' WHERE id='\(second)'")
+        let unrelated = try writeLog(second, body: logHeader(second, main.root) + usageEvent(2, 950))
+        let url = try writeLog(first, body: logHeader(first, linked.root) + usageEvent(1, 500))
+        let report = try await usage([main, linked])
+        XCTAssertEqual(report.project.sessions.map(\.id), [first])
+        XCTAssertNil(report.project.measurement)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: unrelated)
+        let linkedReport = try await usage([main])
+        XCTAssertNil(linkedReport.project.measurement)
+        XCTAssertTrue(linkedReport.incompleteScan)
+        try threads.execute("UPDATE threads SET creator_account_id='account',cwd='\(linked.root)' WHERE id='\(second)'")
+        let selected = try await adapter.tokenSources(in: [main], bindings: [], exclusions: [])
+        XCTAssertEqual(selected.sessions.map(\.id), [first])
+    }
+
+    func testTokenReaderRejectsMissingInvalidAndMislabelledCounters() async throws {
+        let (main, _, history) = try repositoryFixture()
+        defer { history.close() }
+        let invalid = usageEvent(1, 40).replacingOccurrences(of: "\"cached_input_tokens\":20",
+                                                          with: "\"cached_input_tokens\":100")
+        let missing = #"{"type":"event_msg","timestamp":"2026-12-25T12:00:01Z","payload":{"type":"token_count","info":null}}"#
+        let mislabeled = usageEvent(2, 300).replacingOccurrences(of: "event_msg", with: "response_item")
+        try writeLog(first, body: logHeader(first, main.root) + invalid + missing + "\n" + mislabeled)
+        let result = try await usage([main])
+        XCTAssertNil(result.project.measurement)
+        XCTAssertEqual(result.project.covered, 0)
+    }
+
+    func testTokenReaderMatchesForkHeaderWithoutChangingWorkspace() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        try threads.execute("UPDATE threads SET cwd='\(linked.root)' WHERE id='\(second)'")
+        let parent = logHeader(first, main.root)
+        try writeLog(first, body: parent + usageEvent(1, 60))
+        let child = logHeader(second, linked.root, parent: first)
+            .replacingOccurrences(of: "12:00:00Z", with: "12:00:02Z")
+        try writeLog(second, body: child + parent + usageEvent(3, 60) + usageEvent(4, 88))
+        let result = try await usage([main, linked])
+        XCTAssertEqual(result.project.measurement?.lifetime.total, 92)
+        XCTAssertEqual(result.worktrees[linked]?.measurement?.period.total, 28)
+        XCTAssertEqual(result.worktrees[linked]?.measurement?.estimatedBaseline, false)
     }
 }

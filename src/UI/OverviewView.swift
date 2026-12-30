@@ -81,6 +81,10 @@ struct OverviewView: View {
         }
     }
 
+    private func usageRequest(_ context: ActivityBoard.Request) -> UsageBoard.Request {
+        UsageBoard.Request(trees: browser.board.trees, period: browser.board.usage.period, context: context)
+    }
+
     private var visibleWindow: some View {
         GeometryReader { proxy in
             let narrow = proxy.size.width < BrowserState.sidebarSplitWidth
@@ -309,6 +313,9 @@ struct OverviewView: View {
                     let request = ActivityBoard.Request(snapshot: snapshot, model: model)
                     RelatedTreesView(model: model, snapshot: snapshot, browser: browser).id(tree.id)
                         .task(id: request) { await browser.board.observe(request, model: model) }
+                        .task(id: usageRequest(request)) {
+                            await browser.board.usage.observe(usageRequest(request), model: model)
+                        }
                 case .changes:
                     FileChangesView(snapshot: snapshot, browser: browser, git: model.git, preferences: model.preferences)
                         .id(tree.id)

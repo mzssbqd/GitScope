@@ -94,6 +94,16 @@ final class BundleCheck {
                 case "reset-size":
                     model.preferences.readingSize = .normal
                     testDefaults.removeObject(forKey: "readingSize")
+                case "usage-refresh": model.refreshOverview(force: true)
+                case "usage-summary": app.browser.board.usage.expanded.toggle()
+                case "usage-hour": app.browser.board.usage.period = .hour
+                case "usage-all": app.browser.board.usage.period = .all
+                case "usage-day": app.browser.board.usage.period = .today
+                case "usage-first":
+                    guard let first = app.browser.board.trees.first(where: { !$0.isLinked }) else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    app.browser.board.usage.toggle(first)
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
                 case "settings": model.settingsPage = 0; app.openSettings()
                 case "press-menu", "press-dock":
@@ -249,6 +259,7 @@ final class BundleCheck {
                     output["rss"] = Double(info.resident_size) / 1_048_576
                     output["residentPeak"] = Double(info.resident_size_peak) / 1_048_576
                     output["historyRows"] = app.browser.history.rows.count
+                    output["usageRetained"] = app.browser.board.usage.report?.project.sessions.count ?? 0
                     output["activityRetained"] = app.browser.board.editors.values.reduce(0) { $0 + $1.count }
                     output["overviewRetained"] = app.overviewWindow != nil
                     output["settingsRetained"] = app.settingsWindow != nil
@@ -314,6 +325,20 @@ final class BundleCheck {
                 output["overview"] = model.overviewVisible && app.overviewWindow?.contentView != nil
                 if model.overviewVisible && line == "inspect" {
                     let board = app.browser.board
+                    output["usageError"] = board.usage.error != nil
+                    if let report = board.usage.report {
+                        output["usagePeriod"] = report.period.rawValue
+                        output["usageSessions"] = report.project.sessions.count
+                        output["usageCovered"] = report.project.covered
+                        output["usageTotal"] = report.project.measurement?.lifetime.total
+                        output["usageDelta"] = report.project.measurement?.period.total
+                        output["usageCached"] = report.project.measurement?.period.cached
+                        output["usageRows"] = board.listings.map { row in
+                            board.tree(for: row).flatMap { report.worktrees[$0]?.measurement?.period.total } ?? -1
+                        }
+                        output["usageExpanded"] = board.usage.expanded
+                        output["usageOpen"] = board.usage.openTrees.count
+                    }
                     output["activityBusy"] = board.loading
                     output["activityError"] = board.inventoryError != nil || board.sessionError != nil
                     output["worktreeBranches"] = board.listings.map { $0.branch ?? "HEAD" }
