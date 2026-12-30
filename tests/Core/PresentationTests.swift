@@ -233,17 +233,45 @@ final class PresentationTests: XCTestCase {
         }
     }
 
-    func testWorktreeLayoutKeepsWholeRowsAndAnAlignedStatusArea() {
-        let standard = WorktreeLayout(width: 800, height: 320, rows: 4, size: .normal)
-        let compact = WorktreeLayout(width: 685, height: 230, rows: 11, size: .largest)
-        XCTAssertFalse(standard.editorsBelow)
-        XCTAssertTrue(compact.editorsBelow)
-        XCTAssertEqual(standard.rowHeight * 4 + 8, 320)
-        XCTAssertLessThanOrEqual(compact.rowHeight * 3 + 8, 230)
-        XCTAssertGreaterThanOrEqual(compact.rowHeight, 73)
-        XCTAssertGreaterThan(compact.statusWidth, standard.statusWidth)
-        XCTAssertEqual(standard.statusWidth, WorktreeLayout(width: 1160, height: 420, rows: 2, size: .normal).statusWidth)
-        XCTAssertLessThanOrEqual(standard.editorWidth, 800 * 0.3)
+    func testUsageLayoutKeepsWholeRowsAndHeatmapLabelsAtMinimumAndStandardSizes() {
+        for frame in [CGSize(width: 697, height: 447), CGSize(width: 808, height: 596),
+                      CGSize(width: 1100, height: 752)] {
+            let layout = UsageLayout(frame)
+            XCTAssertLessThanOrEqual(layout.header + layout.trend + layout.heatmap + layout.details + layout.gap * 2 + 1,
+                                     frame.height)
+            XCTAssertGreaterThanOrEqual(layout.heatmap, 160)
+            for size in ReadingSize.allCases {
+                let rows = UsageLayout.rankingRows(available: layout.details, size: size)
+                XCTAssertGreaterThanOrEqual(rows.count, 2)
+                XCTAssertLessThanOrEqual(rows.count, UsageRanking.previewLimit)
+                XCTAssertGreaterThanOrEqual(rows.height, size.treeText + 20)
+                XCTAssertLessThanOrEqual(rows.height * CGFloat(rows.count), layout.details - 39)
+            }
+        }
+    }
+
+    func testCalendarSquaresMatchTheirDatesWithoutStretchingOrOverlapping() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let dates = TokenCalendar(calendar: Calendar(identifier: .gregorian), now: now)
+        for frame in [CGSize(width: 311, height: 125), CGSize(width: 390, height: 156),
+                      CGSize(width: 615, height: 219)] {
+            let grid = CalendarGrid(dates: dates, offset: 0, size: frame)
+            XCTAssertEqual(grid.months.count, 3)
+            XCTAssertEqual(grid.marks.last?.id, dates.day(now))
+            XCTAssertEqual(Set(grid.marks.map(\.id)).count, grid.marks.count)
+            for mark in grid.marks {
+                let box = mark.rect
+                XCTAssertEqual(box.width, box.height)
+                XCTAssertGreaterThanOrEqual(box.width, 10)
+                XCTAssertTrue(CGRect(origin: .zero, size: frame).contains(box))
+                XCTAssertEqual(grid.hit(CGPoint(x: box.midX, y: box.midY)), mark.id)
+            }
+            XCTAssertNil(grid.hit(CGPoint(x: -1, y: 0)))
+            XCTAssertNil(grid.hit(CGPoint(x: 0, y: frame.height)))
+        }
+        XCTAssertEqual(CalendarGrid.level(0, peak: 0), 0)
+        XCTAssertEqual(CalendarGrid.level(1, peak: Int64.max), 1)
+        XCTAssertEqual(CalendarGrid.level(Int64.max, peak: Int64.max), CalendarGrid.ramp.count - 1)
     }
 
     func testWorktreeFiltersDoNotMistakeEditorEvidenceForGitChanges() {
@@ -416,9 +444,12 @@ final class PresentationTests: XCTestCase {
     func testCompactTokenDisplayKeepsSmallDeltasZeroAndMissingDistinct() {
         XCTAssertEqual(UsageText.value(nil, signed: true), "—")
         XCTAssertEqual(UsageText.value(0, signed: true), "0")
-        XCTAssertEqual(UsageText.value(1, signed: true), "+0.000001M")
-        XCTAssertEqual(UsageText.value(-420, signed: true), "-0.0004M")
-        XCTAssertEqual(UsageText.value(1_300), "0.001M")
+        XCTAssertEqual(UsageText.value(1, signed: true), "+1")
+        XCTAssertEqual(UsageText.value(-420, signed: true), "-420")
+        XCTAssertEqual(UsageText.value(900), "900")
+        XCTAssertEqual(UsageText.value(1_300), "1,300")
+        XCTAssertEqual(UsageText.value(9_999), "9,999")
+        XCTAssertEqual(UsageText.value(10_000), "0.01M")
         XCTAssertEqual(UsageText.value(103_177), "0.1M")
         XCTAssertEqual(UsageText.value(925_488), "0.93M")
     }

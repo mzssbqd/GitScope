@@ -46,13 +46,15 @@ struct Library: Codable, Equatable, Sendable {
         ScanOptions(allowedRoots: allowedRoots, excludedNames: excludedNames)
     }
 
-    func allows(_ tree: Worktree) -> Bool {
+    func allows(_ tree: Worktree) -> Bool { allowsPath(tree.root) }
+
+    func allowsPath(_ path: String) -> Bool {
         if !excludedNames.isEmpty {
-            let parts = Set(tree.root.split(separator: "/").map { $0.lowercased() })
+            let parts = Set(path.split(separator: "/").map { $0.lowercased() })
             if excludedNames.contains(where: { parts.contains($0.lowercased()) }) { return false }
         }
         return allowedRoots.isEmpty || allowedRoots.contains {
-            tree.root == $0 || tree.root.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/")
+            path == $0 || path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/")
         }
     }
 

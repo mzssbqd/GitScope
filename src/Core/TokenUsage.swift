@@ -77,38 +77,50 @@ struct TokenSample: Equatable, Sendable {
 struct TokenTimeline: Equatable, Sendable {
     let start: Date
     let end: Date
-    private let step: TimeInterval
+    private let boundaries: [Date]
     private(set) var values: [Int64]
 
     init(period: TokenPeriod, through end: Date, earliest: Date?, calendar: Calendar = .current) {
         self.end = end
         start = period == .all ? min(earliest ?? end, end) : period.start(at: end, calendar: calendar)
         let duration = end.timeIntervalSince(start)
+        var edges = [start]
+        let step: TimeInterval?
         switch period {
         case .hour: step = 300
         case .day: step = 3600
-        case .week: step = 12 * 3600
-        case .month: step = 24 * 3600
-        case .today:
-            // Keep earlier columns fixed as the day progresses. Only the last bucket can be partial.
-            step = duration <= 7200 ? 300 : duration <= 21600 ? 900 : 1800
-        case .all:
-            step = max(300, ceil(duration / 24 / 60) * 60)
+        case .today: step = duration <= 7200 ? 300 : duration <= 21600 ? 900 : 1800
+        case .all: step = max(300, ceil(duration / 24 / 60) * 60)
+        case .week, .month: step = nil
         }
-        values = Array(repeating: 0, count: max(1, Int(ceil(duration / step))))
+        if let step {
+            let count = max(1, Int(ceil(duration / step)))
+            for index in 1..<count { edges.append(start.addingTimeInterval(step * Double(index))) }
+        } else {
+            // The window is rolling. Clip its two outer days and split at local midnights,
+            // including days with 23 or 25 hours.
+            var day = calendar.startOfDay(for: start)
+            while let next = calendar.date(byAdding: .day, value: 1, to: day), next > day, next <= end {
+                edges.append(next)
+                day = next
+            }
+        }
+        boundaries = edges
+        values = Array(repeating: 0, count: edges.count)
     }
 
     func boundary(_ index: Int) -> Date {
         if index <= 0 { return start }
-        if index >= values.count { return end }
-        return start.addingTimeInterval(step * Double(index))
+        return index < boundaries.count ? boundaries[index] : end
     }
 
-    mutating func record(_ time: Date, total: Int64) throws {
-        guard time >= start, time <= end, total > 0 else { return }
-        let index = min(values.count - 1, Int(time.timeIntervalSince(start) / step))
+    @discardableResult
+    mutating func record(_ time: Date, total: Int64) throws -> Int? {
+        guard time >= start, time <= end, total > 0,
+              let index = boundaries.lastIndex(where: { $0 <= time }) else { return nil }
         guard values[index] <= Int64.max - total else { throw CodexReadError.invalid }
         values[index] += total
+        return index
     }
 }
 
@@ -121,7 +133,7 @@ struct TokenLog: Sendable {
     /// Some forks copy the parent's events with new timestamps. Only compare parents
     /// already in this project's verified set. Never fetch a parent by an untrusted ID.
     func measure(from start: Date, through end: Date, parentLog: TokenLog?,
-                 onDelta: (Date, Int64) throws -> Void = { _, _ in }) throws -> TokenMeasurement? {
+                 onDelta: (Date, TokenCounts) throws -> Void = { _, _ in }) throws -> TokenMeasurement? {
         let eligible = samples.prefix { $0.time <= end }
         guard let first = eligible.first else { return nil }
         var result = TokenMeasurement(partial: partial)
@@ -155,10 +167,8 @@ struct TokenLog: Sendable {
             }
             prior = sample.counts
             try result.lifetime.add(delta)
-            if sample.time >= start {
-                try result.period.add(delta)
-                try onDelta(sample.time, delta.total)
-            }
+            if sample.time >= start { try result.period.add(delta) }
+            if delta.total > 0 { try onDelta(sample.time, delta) }
             if result.first == nil { result.first = sample.time }
             result.last = sample.time
         }
@@ -191,19 +201,28 @@ struct TokenMeasurement: Equatable, Sendable {
     }
 }
 
-struct SessionTokens: Identifiable, Sendable {
+struct SessionTokens: Identifiable, Sendable, TokenSeries {
     let session: TokenSession
     let measurement: TokenMeasurement?
+    let distribution: TokenDistribution
     var id: String { session.id }
+
+    init(session: TokenSession, measurement: TokenMeasurement?, distribution: TokenDistribution = TokenDistribution()) {
+        self.session = session
+        self.measurement = measurement
+        self.distribution = distribution
+    }
 }
 
-struct TokenGroup: Sendable {
+struct TokenGroup: Sendable, TokenSeries {
+    let distribution: TokenDistribution
     let sessions: [SessionTokens]
     let measurement: TokenMeasurement?
     let covered: Int
 
     init(_ sessions: [SessionTokens]) throws {
         self.sessions = sessions
+        distribution = try sessions.reduce(into: TokenDistribution()) { try $0.merge($1.distribution) }
         let observed = sessions.compactMap(\.measurement)
         covered = observed.count
         measurement = observed.isEmpty ? nil : try observed.reduce(into: TokenMeasurement()) {
@@ -218,25 +237,32 @@ struct TokenReport: Sendable {
     let project: TokenGroup
     let worktrees: [Worktree: TokenGroup]
     let timeline: TokenTimeline
+    let dates: TokenCalendar
     let incompleteScan: Bool
 
     init(sessions: [TokenSession], logs: [String: TokenLog], period: TokenPeriod, now: Date,
-         incompleteScan: Bool = false) throws {
+         incompleteScan: Bool = false, calendar: Calendar = .current) throws {
         self.period = period
         asOf = now
         self.incompleteScan = incompleteScan
-        let start = period.start(at: now)
+        let start = period.start(at: now, calendar: calendar)
+        dates = TokenCalendar(calendar: calendar, now: now)
         let earliest = period == .all ? sessions.lazy.compactMap { logs[$0.id]?.samples.first?.time }.min() : nil
-        var chart = TokenTimeline(period: period, through: now, earliest: earliest)
+        var chart = TokenTimeline(period: period, through: now, earliest: earliest, calendar: calendar)
         var seen = Set<String>()
         var rows = [SessionTokens]()
         for session in sessions where seen.insert(session.id).inserted {
             try Task.checkCancellation()
             let log = logs[session.id]
+            var distribution = TokenDistribution()
+            var day: DateInterval?
             let measurement = try log?.measure(from: start, through: now, parentLog: log?.parent.flatMap { logs[$0] }) {
-                try chart.record($0, total: $1)
+                if $0 >= (day?.end ?? .distantPast) { day = calendar.dateInterval(of: .day, for: $0) }
+                guard let day else { throw CodexReadError.invalid }
+                let interval = try chart.record($0, total: $1.total)
+                try distribution.record($1, at: $0, day: day.start, interval: interval)
             }
-            rows.append(SessionTokens(session: session, measurement: measurement))
+            rows.append(SessionTokens(session: session, measurement: measurement, distribution: distribution))
         }
         rows.sort {
             let left = $0.measurement?.last ?? .distantPast

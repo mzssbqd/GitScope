@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 self?.openOverview(tree, page: page)
             }
         },
+        worktrees: { [weak self] tree in self?.showWorktrees(tree) },
         preview: { [weak self] tree, item in self?.openPreview(tree, item: item) },
         settings: { [weak self] in self?.openSettings() },
         selectFolder: { [weak self] in self?.selectProject() },
@@ -374,6 +375,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if !verification { popover.contentViewController?.view.window?.makeKey() }
     }
 
+    func showWorktrees(_ tree: Worktree?) {
+        openOverview(tree, page: browser.page)
+        browser.revealWorktrees(model)
+    }
+
     @objc func showAll() {
         model.showingSidebar = true
         openOverview(nil, page: browser.page)
@@ -517,6 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if window === overviewWindow {
             model.setOverviewVisible(false)
             browser.history.clear()
+            browser.board.clear()
             browser.page = .history
             browser.sessionPanel = false
             releaseOverview?.cancel()

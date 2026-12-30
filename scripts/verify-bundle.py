@@ -625,7 +625,7 @@ def usage_log(meta, thread, root, samples, archived=False):
 
 
 def current_editors(client, fixture, history, other, destination):
-    """Only current edits appear in the worktree rows. Switching tabs releases the names."""
+    """Verify concurrent edits in the drawer, time filters and independent log lifetimes."""
     db = fixture.thread_db
     main_name, linked_name = "改进时间轴的本地刷新", "日历交互"
     db.execute("UPDATE threads SET name=? WHERE id=?", (linked_name, fixture.ids["H"]))
@@ -656,7 +656,7 @@ def current_editors(client, fixture, history, other, destination):
     record("other", "b3", 13, fixture.a, "commandExecution")
 
     def check(main, linked, branch="topic/日历"):
-        return client.wait(lambda r: r.get("page") == "工作树" and not r.get("activityBusy")
+        return client.wait(lambda r: r.get("sidebar") and not r.get("activityBusy")
                            and not r.get("activityError") and r.get("worktreeBranches") == ["main", branch]
                            and [sorted(names) for names in r.get("worktreeEditors", [])]
                            == [sorted(main), sorted(linked)], timeout=15)
@@ -672,20 +672,37 @@ def current_editors(client, fixture, history, other, destination):
         usage_log(fixture.meta, fixture.ids["B"], fixture.b, [(10, 10000, 500, 100)])]
     before = [path.read_bytes() for path in paths]
     client.query("wide")
-    client.query("related")
-    client.query("library")
+    page = client.query()["page"]
+    client.query("worktrees")
     check([main_name], [linked_name])
-    ready = client.wait(lambda r: r.get("usageTotal") == 1560 and r["usageSessions"] == 4 and r["usageCovered"] == 3
-                        and len(r["worktreeFileCounts"]) == 2 and min(r["worktreeFileCounts"]) >= 0)
+    ready = client.wait(lambda r: r["sidebar"] and r["page"] == page and len(r["worktreeFileCounts"]) == 2
+                        and min(r["worktreeFileCounts"]) >= 0)
+    assert "usageTotal" not in ready and client.query("memory")["usageRetained"] == 0
     linked_files = ready["worktreeFileCounts"][1]
     capture(client, destination, "worktrees")
-    client.query("usage-summary")
-    client.wait(lambda r: r.get("usageExpanded") is False)
-    client.query("usage-summary")
-    client.query("usage-hour")
-    client.wait(lambda r: r.get("usagePeriod") == "近 1 小时" and r["usageExpanded"] and r["usageOpen"] == 0)
+    client.query("filter-editing")
+    client.wait(lambda r: set(r.get("drawerTrees", [])) == {fixture.a.name, fixture.calendar.name})
+    capture(client, destination, "worktrees-editing")
+    client.query("find-editor")
+    client.wait(lambda r: r.get("drawerTrees") == [fixture.a.name])
+    client.query("filter-all")
+    client.query("usage-editor")
+    client.wait(lambda r: r["page"] == "Token 用量" and r.get("usageSelected") and r.get("usagePeriod") == "近 30 天"
+                and r["usageTotal"] == r["heatmapTotal"] == 1560 and r["usageSessions"] == 4 and r["usageCovered"] == 3)
     client.query("usage-project")
-    client.wait(lambda r: r.get("usageOpen") == 1 and not r["usageSelected"] and not r["usageByTree"])
+    client.query("usage-heat")
+    client.wait(lambda r: r.get("usageFiltered") and 0 < r["dayTotal"] == r["hourlyTotal"]
+                == r["usageVisible"] == r["rankingTotal"] <= 1560)
+    capture(client, destination, "usage-calendar-day")
+    client.query("usage-bar")
+    client.wait(lambda r: r.get("usageFiltered") and 0 < r["usageVisible"] == r["rankingTotal"] <= r["dayTotal"])
+    client.query("usage-back")
+    client.wait(lambda r: r.get("usageFiltered") and r.get("dayTotal") == r.get("usageVisible"))
+    client.query("usage-back")
+    client.wait(lambda r: "usageFiltered" in r and not r["usageFiltered"])
+    client.query("usage-hour")
+    client.wait(lambda r: r.get("usagePeriod") == "近 1 小时" and not r["usageScoped"]
+                and not r["usageSelected"] and not r["usageByTree"] and r["heatmapTotal"] == 1560)
     capture(client, destination, "usage-project")
     client.query("usage-trees")
     client.wait(lambda r: r.get("usageByTree") and not r["usageSelected"])
@@ -698,23 +715,28 @@ def current_editors(client, fixture, history, other, destination):
     client.query("reset-size")
     client.query("wide")
     client.query("usage-first")
-    client.wait(lambda r: r.get("usagePeriod") == "近 1 小时" and not r["usageSelected"] and r["usageOpen"] == 1
+    client.wait(lambda r: r.get("usagePeriod") == "近 1 小时" and not r["usageSelected"] and r["usageScoped"]
                 and r["usageRows"] == [550, 350] and r["usageDelta"] == r["timelineTotal"] == 900 and r["usageCached"] == 550)
     capture(client, destination, "worktree-usage")
     usage_log(fixture.meta, fixture.ids["H"], fixture.calendar, [(30, 300, 250, 50), (8, 320, 250, 50)])
     client.query("usage-refresh")
     client.wait(lambda r: r.get("usageTotal") == 1580 and r["usageDelta"] == r["timelineTotal"] == 920
-                and r["usageExpanded"] and r["usageOpen"] == 1)
+                and r["usageScoped"])
     paths[3].write_bytes(before[3])
     client.query("usage-all")
     client.wait(lambda r: r.get("usagePeriod") == "全部记录" and r["usageRows"] == [1210, 350]
                 and r["usageDelta"] == r["usageTotal"] == r["timelineTotal"] == 1560 and r["usageCached"] == 660)
     assert before == [path.read_bytes() for path in paths]
     client.query("usage-back")
-    client.wait(lambda r: r.get("usageOpen") == 0 and not r["usageSelected"])
+    client.wait(lambda r: r.get("usageScoped") is False and not r["usageSelected"])
     client.query("hide-library")
     client.query("minimum")
-    capture(client, destination, "worktrees-minimum")
+    capture(client, destination, "usage-minimum")
+    client.query("library")
+    client.wait(lambda r: r["sidebar"] and "usageTotal" not in r and r.get("worktreeEditors"))
+    assert client.query("memory")["usageRetained"] == 0
+    client.query("hide-library")
+    client.wait(lambda r: not r["sidebar"] and r.get("usageDelta") == 1560)
     # Changes outside the current checkout must remain filterable with no sidebar.
     probe = fixture.calendar / "sidebar-hidden.txt"
     probe.write_text("sibling change\n")
@@ -735,9 +757,13 @@ def current_editors(client, fixture, history, other, destination):
     check([main_name], [], "feature/follow-up")
 
     client.query("overview")
-    client.wait(lambda r: r.get("page") == "改动" and r.get("patch") and not r.get("worktreeEditors"))
-    assert client.query("memory")["activityRetained"] == client.query("memory")["usageRetained"] == 0
-    client.query("related")
+    client.wait(lambda r: r.get("page") == "改动" and r.get("patch") and r["sidebar"])
+    check([main_name], [], "feature/follow-up")
+    assert client.query("memory")["usageRetained"] == 0
+    client.query("hide-library")
+    client.wait(lambda r: not r.get("worktreeEditors"))
+    assert client.query("memory")["activityRetained"] == 0
+    client.query("worktrees")
     check([main_name], [], "feature/follow-up")
     client.query("manual-inspection")
     fixture.select("/settings")
@@ -754,9 +780,10 @@ def current_editors(client, fixture, history, other, destination):
     client.query("close")
     assert client.query("memory")["activityRetained"] == client.query("memory")["usageRetained"] == 0
     assert client.query("reopen")["page"] == "提交图"
-    client.wait(lambda r: r.get("commits", 0) > 0 and not r["worktreeEditors"])
+    client.wait(lambda r: r.get("commits", 0) > 0 and "usageTotal" not in r)
     client.query("close")
-    return dict(worktrees=2, usageVerified=True, simultaneousEdits=True, clearedOnFinish=True, clearedOnSwitch=True,
+    return dict(worktrees=2, usageVerified=True, calendarVerified=True, drawerSearch=True,
+                simultaneousEdits=True, clearedOnFinish=True, clearedOnSwitch=True,
                 verifiedWithoutFocus=True, releasedOnTabChange=True, releasedOnClose=True, graphFirst=True)
 
 
@@ -814,7 +841,7 @@ def exercise(executable, fixture, options):
         time.sleep(2.3)
         result["memory"]["popupClosed"] = memory(client)
         assert not result["memory"]["popupClosed"]["menuRetained"]
-        for command in ["popover", "overview", "history", "related", "settings"]:
+        for command in ["popover", "overview", "history", "worktrees", "usage", "settings"]:
             state = client.query(command)
             result["firstViewMs"][command] = round(state["elapsed"], 2)
             if command == "popover":
@@ -1188,7 +1215,7 @@ def exercise(executable, fixture, options):
         assert not restored["showMenu"] and not restored["showDock"] and restored["theme"] == "深色", restored
         reopened = client.query("reopen")
         assert reopened["overview"] and reopened["page"] == "提交图"
-        client.wait(lambda r: r.get("commits", 0) > 0 and not r["worktreeEditors"])
+        client.wait(lambda r: r.get("commits", 0) > 0 and "usageTotal" not in r)
         assert client.query("settings")["settings"]
         both = client.query("restore-entries")
         assert both["showMenu"] and both["showDock"]

@@ -156,7 +156,7 @@ struct SettingsView: View {
                             } else if let tree = model.focus.targets.first, model.focus.targets.count == 1 {
                                 Button("固定此工作树") { model.pin(tree) }
                             } else {
-                                Button("选择工作树…") { actions.overview(nil, .worktrees) }
+                                Button("选择工作树…") { actions.worktrees(nil) }
                             }
                         }.buttonStyle(ScopeButtonStyle(compact: true))
                     }.padding(.horizontal, 2).padding(.vertical, 8)

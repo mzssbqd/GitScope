@@ -19,6 +19,7 @@ GitScope/
 │   │   └── BundleCheck.swift     解压成品的非激活隔离验收入口
 │   ├── Core/
 │   │   ├── TokenUsage.swift      累计读数、派生基线、分时用量和分组汇总
+│   │   ├── TokenActivity.swift   本地日历、逐小时用量和时段筛选
 │   │   └── Models.swift          会话、工作树、绑定、状态、提交和解析结果
 │   ├── Codex/                    只读 SQLite 适配器、所有者范围及窗口证据
 │   │   ├── SessionIndex.swift    按当前任务的近期编辑路径核对工作树
@@ -33,8 +34,9 @@ GitScope/
 │   │   ├── Style.swift           深浅色、对比色、仓库图标和控件
 │   │   ├── Presentation.swift    状态栏文案、路径与数量展示
 │   │   ├── OverviewView.swift    主导航、仓库列表、查看目标和会话选择
-│   │   ├── WorktreesView.swift   工作树搜索、筛选、会话入口和 Git 状态
-│   │   ├── TokenUsageView.swift  项目用量、分时柱状图和输入缓存率
+│   │   ├── WorktreesView.swift   抽屉里的工作树、编辑会话和 Git 状态
+│   │   ├── TokenUsageView.swift  用量页、统计范围和记录明细
+│   │   ├── TokenCharts.swift     分时柱状图、用量日历和活跃时段
 │   │   ├── SessionUsageView.swift 会话与工作树用量排序、构成图和记录范围
 │   │   ├── PopoverView.swift     会话依据、文件预览、提交小图和候选选择
 │   │   ├── HistoryView.swift     提交范围、分页、搜索与详情
@@ -66,8 +68,8 @@ GitScope/
 3. `WorkspaceResolver` 根据会话、手选绑定、路径证据和 Git 身份输出选择、待选列表或错误。主工作树和独立工作树按根目录、专用与公共 Git 目录及文件系统身份区分。历史观察不能代替显式绑定。
 4. `RefreshCoordinator` 合并工作树读取，限制并发并优先处理当前选择。`GitProcess` 统一约束所有 Git 子进程。`RequestLedger` 在返回主线程时再次匹配选择序号、目标和请求号。文件事件在后台按路径合并，共用引用的工作树一起失效。
 5. `PopoverView` 只使用当前选择已核验的快照。点击改动路径或提交标题时，`AppDelegate.openPreview` 按工作树、原始路径字节或完整哈希再次核对目标。`OverviewView` 的 `BrowserState` 自动跟随单个已确认目标，手动浏览其他仓库时保持查看位置。收起仓库列表后，`ScopeRefresh` 不再刷新整个项目列表。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryReader` 固定当前 HEAD 或一组本地分支起点，每次读取 60 条提交。搜索保留图的父子连线，提交详情按需加载。
-6. 仅在「工作树」页，`ActivityBoard` 用独立的 `CodexAdapter` 每三秒核对一次会话。`WorktreeActivity` 核对每个候选会话的最新任务，`SessionIndex` 按最近 90 秒内成功编辑的路径匹配工作树，排除切换分支前的编辑。侧边栏收起时，`ActivityBoard` 仍会请求当前仓库各工作树的状态，供改动和冲突筛选使用。换页、切换仓库或关窗时清空编辑会话。
-7. 进入工作树页后，`UsageBoard` 每 15 秒独立复核用量。`CodexAdapter` 先限定同账户、同项目的会话标识，`TokenLogReader` 只打开标识匹配的日志，校验文件首行后读取累计用量。`TokenLog.measure` 在计算相邻读数增量时同步更新 `TokenTimeline`，让分时柱状图和项目汇总使用同一批有效读数。切换时段时复用未变文件的计数，切换仓库、关窗或换页会清除缓存。
+6. 左侧抽屉或用量页打开时，`ActivityBoard` 每三秒核对一次编辑会话。`WorktreeActivity` 核对最近任务，`SessionIndex` 按最近 90 秒内成功编辑的路径匹配工作树，排除切换分支前的编辑。抽屉可查看其他仓库的编辑会话，用量统计只使用当前仓库核验过的工作树。
+7. 仅在「Token 用量」页，`UsageBoard` 每 15 秒独立复核用量。`CodexAdapter` 限定账户和工作树，`TokenLogReader` 校验日志标识后读取累计用量。`TokenLog.measure` 逐条计算有效增量，`TokenTimeline` 和 `TokenDistribution` 分别汇总滚动时段、本地日期和小时。点选日期或时段直接筛选内存里的汇总结果。切换仓库、关窗或离开用量页时释放日志缓存。
 8. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
 
 ## 隔离验收选项

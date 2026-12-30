@@ -104,12 +104,45 @@ final class BundleCheck {
                     model.preferences.readingSize = .normal
                     testDefaults.removeObject(forKey: "readingSize")
                 case "usage-refresh": model.refreshOverview(force: true)
-                case "usage-summary": app.browser.board.usage.expanded.toggle()
+                case "usage": app.openOverview(model.browsing ?? model.focus.targets.first, page: .usage)
+                case "usage-week": app.browser.board.usage.period = .week
+                case "usage-month": app.browser.board.usage.period = .month
+                case "usage-24": app.browser.board.usage.period = .day
+                case "usage-heat", "usage-bar":
+                    let usage = app.browser.board.usage
+                    guard let report = usage.report, let group = usage.group else { throw CocoaError(.coderInvalidValue) }
+                    let keys: [TokenSlice]
+                    if line == "usage-heat" {
+                        keys = group.distribution.activeDays.map(TokenSlice.day)
+                    } else if let day = usage.selection?.day {
+                        keys = report.dates.hours(on: day).indices.map { .hour(day, $0) }
+                    } else {
+                        keys = report.timeline.values.indices.map(TokenSlice.interval)
+                    }
+                    guard let peak = keys.max(by: { group.distribution[$0].total < group.distribution[$1].total }) else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    usage.toggle(peak)
+                case "usage-editor":
+                    guard let pair = app.browser.board.editors.first, let editor = pair.value.first else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    app.browser.showUsage(for: pair.key, editorID: editor.id.id, model: model)
+                case "filter-editing": app.browser.filter = .editing
+                case "find-editor":
+                    guard let current = model.browsing,
+                          let editor = app.browser.board.editors[current]?.first else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    app.browser.search = editor.name
+                case "filter-all":
+                    app.browser.search = ""
+                    app.browser.filter = .all
                 case "usage-hour": app.browser.board.usage.period = .hour
                 case "usage-all": app.browser.board.usage.period = .all
                 case "usage-day": app.browser.board.usage.period = .today
-                case "usage-project": app.browser.board.usage.detail = .project
-                case "usage-trees": app.browser.board.usage.detail = .worktrees
+                case "usage-project": app.browser.board.usage.showProject()
+                case "usage-trees": app.browser.board.usage.showProject(byTree: true)
                 case "usage-session":
                     let usage = app.browser.board.usage
                     guard let group = usage.report?.project,
@@ -117,13 +150,13 @@ final class BundleCheck {
                         throw CocoaError(.coderInvalidValue)
                     }
                     usage.open(row.tree, sessionID: row.id)
-                case "usage-back": app.browser.board.usage.detail = nil
+                case "usage-back": app.browser.board.usage.stepBack()
                 case "usage-first":
                     guard let first = app.browser.board.trees.first(where: { !$0.isLinked }) else {
                         throw CocoaError(.coderInvalidValue)
                     }
                     app.browser.board.usage.open(first)
-                case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
+                case "worktrees": app.showWorktrees(model.focus.targets.first)
                 case "settings": model.settingsPage = 0; app.openSettings()
                 case "press-menu", "press-dock":
                     let label = line == "press-menu" ? "在菜单栏显示" : "在扩展坞显示"
@@ -386,11 +419,29 @@ final class BundleCheck {
                         output["usageRows"] = board.listings.map { row in
                             board.tree(for: row).flatMap { report.worktrees[$0]?.measurement?.period.total } ?? -1
                         }
-                        output["usageExpanded"] = board.usage.expanded
-                        output["usageOpen"] = board.usage.detail == nil ? 0 : 1
+                        output["usageScoped"] = board.usage.tree != nil
+                        let filter = board.usage.selection
+                        output["usageFiltered"] = filter != nil
+                        output["usageVisible"] = board.usage.group?.counts(in: filter)?.total
+                        output["rankingTotal"] = board.usage.group?.sessions.compactMap {
+                            $0.counts(in: filter)?.total
+                        }.reduce(0, +)
+                        output["heatmapTotal"] = report.project.distribution.activeDays.map {
+                            report.project.distribution[.day($0)].total
+                        }.reduce(0, +)
+                        if let day = filter?.day, let group = board.usage.group {
+                            output["dayTotal"] = group.distribution[.day(day)].total
+                            output["hourlyTotal"] = report.dates.hours(on: day).indices.map {
+                                group.distribution[.hour(day, $0)].total
+                            }.reduce(0, +)
+                        }
                         output["usageSelected"] = board.usage.selectedSessionID != nil
-                        output["usageByTree"] = board.usage.detail == .worktrees
+                        output["usageByTree"] = board.usage.byTree
                         output["timelineTotal"] = report.timeline.values.reduce(0, +)
+                    }
+                    if model.showingSidebar {
+                        output["drawerTrees"] = model.groups.compactMap { app.browser.filtered($0, model: model) }
+                            .flatMap(\.trees).map(\.name)
                     }
                     output["activityBusy"] = board.loading
                     output["activityError"] = board.inventoryError != nil || board.sessionError != nil

@@ -1,11 +1,11 @@
 import Foundation
 import Observation
 
-/// Owned by the worktree tab. Nothing here selects a repository or changes a binding.
+/// Shared by the repository drawer and the Token page. No selection or binding is changed here.
 @MainActor @Observable
 final class ActivityBoard {
     struct Request: Equatable {
-        let tree: Worktree
+        let tree: Worktree?
         let branch: String?
         let head: String?
         let options: ScanOptions
@@ -13,10 +13,10 @@ final class ActivityBoard {
         let revision: Int
         let profile: String?
 
-        @MainActor init(snapshot: GitSnapshot, model: ScopeModel) {
-            tree = snapshot.tree
-            branch = snapshot.branch
-            head = snapshot.head
+        @MainActor init(snapshot: GitSnapshot?, model: ScopeModel) {
+            tree = snapshot?.tree
+            branch = snapshot?.branch
+            head = snapshot?.head
             options = model.library.options
             bindings = model.library.bindings
             revision = model.activityRevision
@@ -24,6 +24,7 @@ final class ActivityBoard {
         }
     }
 
+    private(set) var context: Request?
     private(set) var listings: [TreeListing] = []
     private(set) var trees: [Worktree] = []
     private var treesByRoot: [String: Worktree] = [:]
@@ -40,6 +41,7 @@ final class ActivityBoard {
     func clear(keepingDisclosure: Bool = false) {
         generation &+= 1
         usage.clear(keepingDisclosure: keepingDisclosure)
+        context = nil
         setInventory(listings: [], trees: [])
         activity = SessionActivity()
         inventoryError = nil
@@ -89,16 +91,17 @@ final class ActivityBoard {
                 guard token == generation else { return }
                 let changed = current != stamps
                 let refreshing = nextInventory <= now || changed
-                if refreshing {
+                if refreshing, let anchor = request.tree {
                     if changed { activity = SessionActivity() }
-                    let inventory = try await model.resolver.repositoryInventory([request.tree], options: request.options)
+                    let inventory = try await model.resolver.repositoryInventory([anchor], options: request.options)
                     try Task.checkCancellation()
                     let verified = inventory.trees.filter { !$0.isBare && model.library.allows($0) }
                     stamps = await model.resolver.activityStamps(verified)
                     try Task.checkCancellation()
                     guard token == generation else { return }
                     setInventory(listings: inventory.listings, trees: verified)
-                    if verified.isEmpty { usage.detail = nil }
+                    if context != request { context = request }
+                    if verified.isEmpty { usage.showProject() }
                     inventoryError = nil
                     nextInventory = now + 30
                 }
@@ -116,7 +119,13 @@ final class ActivityBoard {
                 let result: SessionActivity
                 do {
                     guard let reader else { throw CodexReadError.unavailable }
-                    result = try await reader.activity(in: trees, bindings: request.bindings,
+                    // Other repositories are eligible for editing indicators only while the drawer
+                    // is visible. Their sessions never enter this project's Token report.
+                    let others = model.showingSidebar ? model.knownTrees.filter {
+                        $0.repositoryID != request.tree?.repositoryID && !$0.isBare &&
+                            model.overviewStatus($0) != nil && model.repositoryWarnings[$0.repositoryID] == nil
+                    } : []
+                    result = try await reader.activity(in: trees + others, bindings: request.bindings,
                                                       exclusions: request.options.excludedNames,
                                                       visits: model.library.visits.map(\.selection.key))
                 } catch let error as CodexReadError { throw error }

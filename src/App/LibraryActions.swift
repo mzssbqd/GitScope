@@ -57,11 +57,12 @@ extension ScopeModel {
                 let stamp = await resolver.registrationStamp(repository.trees[0])
                 if onlyChanged, stamps[id] == stamp { continue }
                 do {
-                    let trees = try await resolver.repositoryTrees(repository.trees, options: options)
+                    let inventory = try await resolver.repositoryInventory(repository.trees, options: options)
                     guard let self, !Task.isCancelled else { return }
                     registrationStamps[id] = stamp
                     repositoryWarnings[id] = nil
-                    applyMembership(trees, to: repository)
+                    if repositoryListings[id] != inventory.listings { repositoryListings[id] = inventory.listings }
+                    applyMembership(inventory.trees, to: repository)
                 } catch {
                     guard let self, !Task.isCancelled else { return }
                     repositoryWarnings[id] = error.localizedDescription
@@ -227,6 +228,7 @@ extension ScopeModel {
         repositoryMembers.removeAll()
         repositoryWarnings.removeAll()
         registrationStamps.removeAll()
+        repositoryListings.removeAll()
         library.allowedRoots = roots
         library.excludedNames = exclusions
         validated.removeAll()

@@ -200,4 +200,145 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(end.timeIntervalSince(TokenPeriod.month.start(at: end)), 2_592_000)
         XCTAssertEqual(TokenPeriod.all.start(at: end), .distantPast)
     }
+
+    func testCalendarAndHourTotalsMatchTheAcceptedDeltasForEachScope() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let root = TokenSession(id: "main", cwd: main.root, tree: main, name: "原会话", archived: false)
+        let child = TokenSession(id: "linked", cwd: linked.root, tree: linked, name: "派生", archived: true)
+        let missing = TokenSession(id: "none", cwd: linked.root, tree: linked, name: "缺失", archived: false)
+        let logs = [
+            root.id: TokenLog(samples: [sample(-4_000_000, 2), sample(-7200, 5), sample(-3600, 7),
+                                        sample(-90, 10), sample(-80, 11, cache: 0), sample(-60, 13), sample(0, 1)]),
+            child.id: TokenLog(created: end.addingTimeInterval(-100), parent: root.id,
+                               samples: [sample(-80, 2), sample(-79, 5), sample(-78, 7), sample(-40, 9),
+                                         sample(1, 1000)])
+        ]
+        for period in TokenPeriod.allCases {
+            let report = try TokenReport(sessions: [root, root, child, missing], logs: logs,
+                                         period: period, now: end, calendar: calendar)
+            XCTAssertEqual(report.project.measurement?.lifetime.total, 16 * 12)
+            XCTAssertEqual(report.project.measurement?.resets, 1)
+            XCTAssertEqual(report.project.measurement?.partial, true)
+            XCTAssertEqual(report.project.covered, 2)
+            for group in [report.project] + Array(report.worktrees.values) {
+                let distribution = group.distribution
+                var lifetime = TokenCounts()
+                var ranged = TokenCounts()
+                for day in distribution.activeDays {
+                    let keys = report.dates.hours(on: day).indices.map { TokenSlice.hour(day, $0) }
+                    let hourly = try keys.reduce(into: TokenCounts()) { try $0.add(distribution[$1]) }
+                    XCTAssertEqual(hourly, group.counts(in: .day(day)))
+                    try lifetime.add(hourly)
+                    let ranking = UsageRanking(sessions: group.sessions, search: "", slice: .day(day))
+                    XCTAssertEqual(ranking.ranked.compactMap(\.total).reduce(0, +), hourly.total)
+                    if group.sessions.contains(where: { $0.id == missing.id }) {
+                        XCTAssertNil(ranking.entry(missing.id)?.total)
+                    }
+                }
+                for index in report.timeline.values.indices { try ranged.add(distribution[.interval(index)]) }
+                XCTAssertEqual(lifetime, group.measurement?.lifetime)
+                XCTAssertEqual(ranged, group.measurement?.period)
+                XCTAssertEqual(distribution.timeOfDay(in: calendar).reduce(0, +), lifetime.total)
+            }
+        }
+    }
+
+    func testLocalMidnightSplitsTheRollingWindowAndCalendarKeepsFullDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let last = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31)))
+        let now = last.addingTimeInterval(8 * 3600)
+        let session = TokenSession(id: "local", cwd: main.root, tree: main, name: "测试", archived: false)
+        let log = TokenLog(samples: [first, first.addingTimeInterval(8 * 3600), last.addingTimeInterval(-1), last, now]
+            .enumerated().map { TokenSample(time: $0.element, counts: sample(0, Int64($0.offset + 1)).counts) })
+        let report = try TokenReport(sessions: [session], logs: [session.id: log], period: .month,
+                                     now: now, calendar: calendar)
+        XCTAssertEqual(report.timeline.values.count, 31)
+        XCTAssertEqual(report.timeline.values.first, 12)
+        XCTAssertEqual(report.timeline.values.last, 24)
+        XCTAssertEqual(report.timeline.boundary(30), last)
+        XCTAssertEqual(report.project.counts(in: .day(first))?.total, 24)
+        XCTAssertEqual(report.project.counts(in: .day(last))?.total, 24)
+        XCTAssertEqual(report.project.counts(in: .hour(last, 0))?.total, 12)
+        XCTAssertEqual(report.project.counts(in: .hour(last, 8))?.total, 12)
+        XCTAssertEqual(report.project.counts(in: .hour(last, 2))?.total, 0)
+        XCTAssertEqual(report.project.measurement?.period.total, 48)
+        XCTAssertEqual(report.project.measurement?.lifetime.total, 60)
+    }
+
+    func testCalendarAccountsForLeapDayAndRepeatedAutumnHour() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        func date(_ month: Int, _ day: Int) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: month, day: day)))
+        }
+        let spring = try date(3, 10)
+        let fall = try date(11, 3)
+        let now = try date(11, 4)
+        let dates = TokenCalendar(calendar: calendar, now: now)
+        XCTAssertEqual(dates.hours(on: spring).count, 23)
+        XCTAssertEqual(dates.hours(on: fall).count, 25)
+        XCTAssertEqual(dates.weekday(now), 0)
+        XCTAssertEqual(try dates.days(inMonth: date(2, 1)).count, 29)
+        let first = fall.addingTimeInterval(1.5 * 3600)
+        let second = fall.addingTimeInterval(2.5 * 3600)
+        XCTAssertEqual(calendar.component(.hour, from: first), 1)
+        XCTAssertEqual(calendar.component(.hour, from: second), 1)
+        let session = TokenSession(id: "dst", cwd: main.root, tree: main, name: "本地时间", archived: false)
+        let log = TokenLog(samples: [TokenSample(time: first, counts: sample(0, 3).counts),
+                                     TokenSample(time: second, counts: sample(0, 5).counts)])
+        let report = try TokenReport(sessions: [session], logs: [session.id: log], period: .week,
+                                     now: now, calendar: calendar)
+        let series = report.project
+        XCTAssertEqual(series.counts(in: .hour(fall, 1))?.total, 36)
+        XCTAssertEqual(series.counts(in: .hour(fall, 2))?.total, 24)
+        XCTAssertEqual(series.counts(in: .day(fall))?.total, 60)
+        XCTAssertEqual(series.distribution.timeOfDay(in: calendar)[1], 60)
+        XCTAssertEqual(report.timeline.values.reduce(0, +), 60)
+        XCTAssertEqual(report.timeline.values.last, 0)
+        XCTAssertEqual(report.timeline.boundary(report.timeline.values.count - 2), fall)
+    }
+
+    func testCalendarPagingChangesTheHourProfileWithoutChangingThePeriod() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: 1, day: 12, hour: 18)))
+        let old = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 9)))
+        let current = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 15)))
+        let log = TokenLog(samples: [TokenSample(time: old, counts: sample(0, 2).counts),
+                                     TokenSample(time: current, counts: sample(0, 5).counts),
+                                     TokenSample(time: now, counts: sample(0, 9).counts)])
+        let session = TokenSession(id: "dates", cwd: main.root, tree: main, name: "一月", archived: false)
+        let report = try TokenReport(sessions: [session], logs: [session.id: log], period: .month,
+                                     now: now, calendar: calendar)
+        func profile(_ offset: Int) throws -> [Int64] {
+            let grid = CalendarGrid(dates: report.dates, offset: offset, size: CGSize(width: 420, height: 142))
+            let first = try XCTUnwrap(grid.marks.first?.id)
+            let last = try XCTUnwrap(grid.marks.last?.id)
+            return report.project.distribution.timeOfDay(in: calendar, days: first...last)
+        }
+        let previous = try profile(-3)
+        let latest = try profile(0)
+        XCTAssertEqual(previous[9], 24)
+        XCTAssertEqual(latest[9], 0)
+        XCTAssertEqual(latest[15], 36)
+        XCTAssertEqual(latest[18], 48)
+        XCTAssertEqual(previous.reduce(0, +) + latest.reduce(0, +), report.project.measurement?.lifetime.total)
+        XCTAssertEqual(report.project.measurement?.period.total, 48)
+        XCTAssertEqual(report.project.measurement(in: .day(report.dates.day(current)))?.period.total, 36)
+        XCTAssertEqual(report.project.measurement(in: .day(report.dates.day(current)))?.lifetime.total, 108)
+    }
+
+    func testShortHistoryTrimsOnlyUnknownDaysAndRetainsZeroDays() throws {
+        let session = TokenSession(id: "s", cwd: main.root, tree: main, name: "新增", archived: false)
+        let log = TokenLog(samples: [sample(-2 * 86400, 1), sample(-30, 3)])
+        let report = try TokenReport(sessions: [session], logs: ["s": log], period: .month, now: end)
+        let visible = report.visibleIntervals(for: report.project)
+        XCTAssertEqual(visible.count, 7)
+        XCTAssertEqual(visible.upperBound, report.timeline.values.count)
+        XCTAssertEqual(visible.map { report.project.distribution[.interval($0)].total }.reduce(0, +), 36)
+        XCTAssertEqual(report.timeline.values[visible.upperBound - 2], 0)
+    }
 }

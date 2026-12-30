@@ -52,6 +52,7 @@ final class ScopeModel {
     var settingsPage = 0
     var scanning = false
     var repositoryMembers: [String: [Worktree]] = [:]
+    var repositoryListings: [String: [TreeListing]] = [:]
     var repositoryWarnings: [String: String] = [:]
     @ObservationIgnored var repositorySync: Task<Void, Never>?
     @ObservationIgnored var registrationStamps: [String: DirectoryStamp] = [:]

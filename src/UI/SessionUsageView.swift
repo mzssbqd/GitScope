@@ -25,12 +25,12 @@ struct UsageRanking {
         others = found.filter { ($0.total ?? 0) == 0 }
     }
 
-    init(sessions: [SessionTokens], search: String) {
+    init(sessions: [SessionTokens], search: String, slice: TokenSlice? = nil) {
         let duplicates = Set(Dictionary(grouping: sessions, by: \.session.name).filter { $0.value.count > 1 }.keys)
         let entries = sessions.map { row in
             let suffix = duplicates.contains(row.session.name) ? " · " + row.id.suffix(6) : ""
             return Entry(id: row.id, name: row.session.name.singleLine + suffix, tree: row.session.tree,
-                         total: row.measurement?.period.total, archived: row.session.archived)
+                         total: row.counts(in: slice)?.total, archived: row.session.archived)
         }
         self.init(entries: entries, search: search)
     }
@@ -51,290 +51,194 @@ private enum UsageGrouping: String, CaseIterable {
 
 struct SessionUsageView: View {
     let board: ActivityBoard
-    let scope: UsageBoard.Detail
-    let preferences: Preferences
-    let retry: () -> Void
-    @Environment(\.workspaceSpacing) private var spacing
+    let report: TokenReport
+    let group: TokenGroup
+    let size: ReadingSize
+    private var usage: UsageBoard { board.usage }
     @State private var search = ""
     @State private var showAll = false
-    @State private var showInfo = false
-    private var usage: UsageBoard { board.usage }
-    private var group: TokenGroup? {
-        switch scope {
-        case .project, .worktrees: usage.report?.project
-        case .worktree(let tree): usage.report?.worktrees[tree]
-        }
-    }
+    @State private var searching = false
+    @State private var info = false
+    @FocusState private var typing: Bool
 
-    private var scopeTitle: String {
-        switch scope {
-        case .project, .worktrees: "全部工作树"
-        case .worktree(let tree): board.title(tree)
-        }
-    }
-
-    private var byTree: Bool { scope == .worktrees }
     private var grouping: Binding<UsageGrouping> {
-        Binding(get: { byTree ? .trees : .sessions }, set: { mode in
-            if (mode == .trees) != byTree { usage.detail = mode == .trees ? .worktrees : .project }
+        Binding(get: { usage.byTree ? .trees : .sessions }, set: { mode in
+            if (mode == .trees) != usage.byTree { usage.showProject(byTree: mode == .trees) }
         })
     }
 
-    private func entries(_ group: TokenGroup) -> UsageRanking {
-        if byTree {
+    private var entries: UsageRanking {
+        if usage.byTree {
             let rows = board.trees.map { tree in
                 UsageRanking.Entry(id: tree.id, name: board.title(tree), tree: tree,
-                                   total: usage.report?.worktrees[tree]?.measurement?.period.total, archived: false)
+                                   total: report.worktrees[tree]?.counts(in: usage.selection)?.total, archived: false)
             }
             return UsageRanking(entries: rows, search: search, byTree: true)
         }
-        return UsageRanking(sessions: group.sessions, search: search)
+        return UsageRanking(sessions: group.sessions, search: search, slice: usage.selection)
     }
 
     var body: some View {
-        VStack(spacing: spacing.gap) {
-            header
-            if let group, !group.sessions.isEmpty {
-                let list = entries(group)
-                let selected = usage.selectedSessionID.flatMap { id in group.sessions.first(where: { $0.id == id }) }
-                GeometryReader { proxy in
-                    HStack(alignment: .top, spacing: 16) {
-                        ranking(list)
-                            .frame(width: floor((proxy.size.width - 16) * 0.47))
-                        Hairline(vertical: true)
-                        ScrollView {
-                            inspector(group, selected: selected, list: list, available: proxy.size.height)
-                        }.scrollBounceBehavior(.basedOnSize)
-                    }
-                }
-            } else {
-                VStack(spacing: 12) {
-                    if let error = usage.error {
-                        Label("用量暂不可用", systemImage: "exclamationmark.circle").help(error)
-                        Button("重试", action: retry).buttonStyle(ScopeButtonStyle())
-                    } else if usage.report == nil {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 31))
-                        Text("没有关联的会话")
-                        if scope != .project {
-                            Button("查看全部工作树") { usage.detail = .project }.buttonStyle(.link)
-                        }
-                    }
-                }.font(.system(size: 16)).foregroundStyle(Ink.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        let list = entries
+        let selected = usage.selectedSessionID.flatMap { id in group.sessions.first { $0.id == id } }
+        GeometryReader { proxy in
+            let gap = UsageLayout.columnGap(proxy.size.width)
+            HStack(alignment: .top, spacing: gap) {
+                ranking(list, height: proxy.size.height)
+                    .frame(width: floor((proxy.size.width - gap) / 2))
+                composition(selected, list: list)
             }
         }
-        .onChange(of: scope) { _, _ in search = ""; showAll = false }
-        .onChange(of: search) { _, _ in usage.selectedSessionID = nil }
-        .onChange(of: usage.report?.asOf, initial: true) { _, _ in
-            guard let id = usage.selectedSessionID, let group else { return }
-            if !entries(group).rows(expanded: false).contains(where: { $0.id == id }) { showAll = true }
+        .onChange(of: usage.tree) { reset() }
+        .onChange(of: usage.byTree) { reset() }
+        .onChange(of: usage.selectedSessionID, initial: true) { _, id in
+            guard let id else { return }
+            reset()
+            if !list.rows(expanded: false).contains(where: { $0.id == id }) { showAll = true }
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button { usage.detail = nil } label: {
-                Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-                    .frame(width: 35, height: 35)
-            }.buttonStyle(.plain).accessibilityLabel("返回工作树").help("返回工作树 Esc")
-            Text("用量明细").font(.system(size: 24, weight: .bold)).fixedSize()
-            Spacer(minLength: 0)
-            if !byTree {
-                Menu {
-                    Button("全部工作树") { usage.detail = .project }
-                    Divider()
-                    ForEach(board.trees) { tree in
-                        Button(board.title(tree)) { usage.open(tree) }
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "arrow.triangle.branch")
-                        Text(scopeTitle).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                    }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.main)
-                        .padding(.horizontal, 10).frame(height: 32)
-                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).frame(maxWidth: 244, alignment: .trailing)
-                    .accessibilityLabel("选择工作树").accessibilityValue(scopeTitle).help(scopeTitle)
-            }
-            PeriodMenu(usage: usage)
-            ReadingMenu(preferences: preferences)
-        }
+    private func reset() {
+        search = ""
+        searching = false
+        showAll = false
     }
 
-    private func ranking(_ list: UsageRanking) -> some View {
+    private func ranking(_ list: UsageRanking, height: CGFloat) -> some View {
         let count = list.ranked.count + list.others.count
         let hasMore = count > UsageRanking.previewLimit || !list.others.isEmpty
-        let query = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let visible = list.rows(expanded: showAll || query)
-        return VStack(spacing: 8) {
-            ScopeSegments(label: "用量分组", selection: grouping).padding(.horizontal, 6)
-            if count > UsageRanking.previewLimit || !search.isEmpty {
-                ScopeSearch(placeholder: byTree ? "搜索分支或目录" : "搜索会话", query: $search, prominent: true)
-                    .padding(.horizontal, 6)
-            }
+        let visible = list.rows(expanded: showAll || searching)
+        let rows = UsageLayout.rankingRows(available: height, size: size)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                if searching {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Ink.muted)
+                    TextField(usage.byTree ? "搜索分支或目录" : "搜索会话", text: $search)
+                        .textFieldStyle(.plain).font(.system(size: 15)).focused($typing)
+                        .onExitCommand { reset() }
+                    IconButton("结束搜索", "xmark.circle.fill") { reset() }
+                } else {
+                    ScopeSegments(label: "用量分组", selection: grouping).frame(width: 165)
+                    Spacer(minLength: 0)
+                    if hasMore {
+                        Button(showAll ? "收起" : "全部 \(count)") {
+                            showAll.toggle()
+                            if !showAll, let id = usage.selectedSessionID,
+                               !list.rows(expanded: false).contains(where: { $0.id == id }) {
+                                usage.selectedSessionID = nil
+                            }
+                        }.buttonStyle(.plain).font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Ink.accent).help("包括没有新增用量和没有本机记录的项目")
+                    }
+                    IconButton(usage.byTree ? "搜索工作树" : "搜索会话", "magnifyingglass") {
+                        searching = true
+                        usage.selectedSessionID = nil
+                        typing = true
+                    }.foregroundStyle(Ink.muted)
+                }
+            }.frame(height: 34)
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(spacing: 3) {
-                        ForEach(visible) { item in rank(item, peak: list.peak) }
+                    LazyVStack(spacing: 0) {
+                        ForEach(visible) { item in
+                            rank(item, peak: list.peak).frame(height: rows.height)
+                        }
                         if visible.isEmpty {
-                            let noUsage = list.others.contains(where: { $0.total != nil }) ?
-                                "所选时段没有新增用量" : "暂无本机用量记录"
-                            let noMatch = byTree ? "没有匹配的工作树" : "没有匹配的会话"
-                            Text(query ? noMatch : noUsage)
+                            Text(searching ? "没有匹配项" : "所选时段没有新增用量")
                                 .font(.system(size: 15)).foregroundStyle(Ink.muted).padding(.vertical, 18)
                         }
                     }
-                }.scrollBounceBehavior(.basedOnSize)
+                }.frame(height: rows.height * CGFloat(rows.count)).scrollBounceBehavior(.basedOnSize)
                     .onChange(of: usage.selectedSessionID, initial: true) { _, id in
                         if let id { reader.scrollTo(id) }
                     }
                     .onChange(of: showAll) { _, expanded in
                         if expanded, let id = usage.selectedSessionID { reader.scrollTo(id) }
                     }
-            }.id(scope)
-            if hasMore && !query {
-                Button {
-                    showAll.toggle()
-                    if !showAll, let id = usage.selectedSessionID,
-                       !list.rows(expanded: false).contains(where: { $0.id == id }) {
-                        usage.selectedSessionID = nil
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(showAll ? "收起" : byTree ? "显示全部工作树" : "显示全部会话")
-                        Image(systemName: showAll ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold))
-                    }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
-                        .frame(maxWidth: .infinity, minHeight: 33).contentShape(Rectangle())
-                }.buttonStyle(HoverRowStyle()).help("包含所选时段没有增长或没有本机记录的项目")
-            }
-        }.padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 9)
+            }.id(usage.selection)
+        }
     }
 
     private func rank(_ row: UsageRanking.Entry, peak: Int64) -> some View {
         let selected = usage.selectedSessionID == row.id
-        let name = row.name
-        let running = !byTree && !row.archived && board.activity.running.contains(row.id)
-        let state = byTree ? "查看会话用量" : row.archived ? "已归档" : running ? "正在运行" : "历史会话"
-        let symbol = byTree ? (row.tree.isLinked ? "arrow.triangle.branch" : "house") :
+        let running = !usage.byTree && !row.archived && board.activity.running.contains(row.id)
+        let state = usage.byTree ? "查看会话用量" : row.archived ? "已归档" : running ? "正在运行" : "历史会话"
+        let icon = usage.byTree ? (row.tree.isLinked ? "arrow.triangle.branch" : "house") :
             (row.archived ? "archivebox" : running ? "play.circle.fill" : "clock")
-        let total = row.total
         return Button {
-            if byTree { usage.open(row.tree) }
+            if usage.byTree { usage.open(row.tree) }
             else { usage.selectedSessionID = selected ? nil : row.id }
         } label: {
-            VStack(spacing: 7) {
-                HStack(spacing: 8) {
-                    Image(systemName: symbol)
-                        .foregroundStyle(running ? Ink.green : Ink.muted).help(state)
-                    Text(name).font(.system(size: preferences.readingSize.title, weight: .medium))
-                        .truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(total == nil ? "无记录" : UsageText.value(total))
-                        .font(.system(size: preferences.readingSize.treeText, weight: .semibold))
-                        .foregroundStyle((total ?? 0) > 0 ? Ink.accent : Ink.muted).monospacedDigit().fixedSize()
-                }.lineLimit(1)
-                if let total, total > 0 {
-                    GeometryReader { proxy in
-                        Capsule().fill(Ink.edge)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(Ink.chart)
-                                    .frame(width: max(2, proxy.size.width * CGFloat(total) / CGFloat(peak)))
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 17).foregroundStyle(running ? Ink.green : Ink.muted)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.name).font(.system(size: size.treeText + 1, weight: selected ? .bold : .medium))
+                        .lineLimit(1).truncationMode(.middle)
+                    if let total = row.total, total > 0 {
+                        GeometryReader { proxy in
+                            Capsule().fill(Ink.inset).overlay(alignment: .leading) {
+                                Capsule().fill(Ink.chart).frame(width: max(2, proxy.size.width * CGFloat(total) / CGFloat(peak)))
                             }
-                    }.frame(height: 7).accessibilityHidden(true)
-                }
-            }.padding(.horizontal, 12)
-                .containerRelativeFrame(.vertical) { available, _ in
-                    let slots = CGFloat(UsageRanking.previewLimit)
-                    return min(74, max(44, floor((available - 3 * (slots - 1)) / slots)))
-                }
-                .background(selected ? Ink.highlight : .clear)
-                .contentShape(Rectangle())
-        }.buttonStyle(HoverRowStyle()).accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityLabel(name + "，" + state).accessibilityValue(UsageText.exact(total))
-            .help(name + " · " + state + "\n" + UsageText.exact(total))
-    }
-
-    private func inspector(_ group: TokenGroup, selected: SessionTokens?, list: UsageRanking, available: CGFloat) -> some View {
-        let data = selected == nil ? group.measurement : selected?.measurement
-        let compact = available < 450
-        return VStack(alignment: .leading, spacing: compact ? 12 : 18) {
-            HStack(spacing: 7) {
-                if selected != nil {
-                    Button { usage.selectedSessionID = nil } label: {
-                        Image(systemName: "chevron.left.circle.fill").font(.system(size: 21)).foregroundStyle(Ink.accent)
-                    }.buttonStyle(.plain).accessibilityLabel("返回汇总").help("返回汇总")
-                }
-                let name = selected.map { list.entry($0.id)?.name ?? $0.session.name.singleLine } ??
-                    (byTree || scope == .project ? "项目用量" : "工作树用量")
-                Text(name).font(.system(size: preferences.readingSize.treeTitle, weight: .bold))
-                    .lineLimit(2).truncationMode(.middle).help(name)
-                Spacer(minLength: 0)
-                let incomplete = selected == nil && usage.report?.incompleteScan == true
-                let warning = incomplete || data?.partial == true || data?.estimatedBaseline == true
-                Button { showInfo.toggle() } label: {
-                    Image(systemName: warning ? "exclamationmark.circle.fill" : "info.circle")
-                        .foregroundStyle(warning ? Ink.gold : Ink.muted)
-                        .font(.system(size: 16, weight: .medium)).frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("记录时间与统计范围").accessibilityLabel("记录时间与统计范围")
-                    .popover(isPresented: $showInfo) {
-                        UsageFootnote(data: data, group: selected == nil ? group : nil, incomplete: incomplete)
-                            .padding(18).frame(width: 300).foregroundStyle(Ink.main).background(Ink.paper)
+                        }.frame(height: 5)
                     }
-            }
-            if let selected, scope == .project {
-                Label(board.title(selected.session.tree), systemImage: "arrow.triangle.branch")
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.muted)
-                    .font(.system(size: preferences.readingSize.treeText))
-            }
-            if let data {
-                let height = available - (selected != nil && scope == .project ? 232 : 195)
-                UsageBreakdown(data: data, period: usage.period, side: min(252, max(152, height)))
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.total == nil ? "无记录" : UsageText.value(row.total))
+                    .font(.system(size: size.treeText, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle((row.total ?? 0) > 0 ? Ink.accent : Ink.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8).frame(width: size.treeText * 5.5, alignment: .trailing)
+            }.padding(.horizontal, 6).frame(maxHeight: .infinity)
+                .background(selected ? Ink.highlight : .clear).contentShape(Rectangle())
+        }.buttonStyle(HoverRowStyle()).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(row.name + "，" + state).accessibilityValue(UsageText.exact(row.total))
+            .help(row.name + " · " + state + "\n" + UsageText.exact(row.total))
+    }
+
+
+    private func composition(_ selected: SessionTokens?, list: UsageRanking) -> some View {
+        let data = selected == nil ? group.measurement(in: usage.selection) : selected?.measurement(in: usage.selection)
+        let range = usage.selection.map(report.describe) ?? report.period.rawValue
+        let counts = selected == nil ? group.counts(in: usage.selection) : selected?.counts(in: usage.selection)
+        let name = selected.map { list.entry($0.id)?.name ?? $0.session.name.singleLine } ?? "用量构成"
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                if selected != nil || usage.unavailableEditor {
+                    Button { usage.stepBack() } label: {
+                        Image(systemName: "chevron.left.circle.fill").font(.system(size: 18)).foregroundStyle(Ink.accent)
+                    }.buttonStyle(.plain).help("返回汇总 Esc").accessibilityLabel("返回汇总")
+                }
+                Text(name).font(.system(size: size.treeTitle, weight: .bold))
+                    .lineLimit(1).truncationMode(.middle).help(name)
+                Spacer(minLength: 0)
+                if usage.selection != usage.selection?.day.map(TokenSlice.day) || selected != nil {
+                    Text(UsageText.value(counts?.total)).font(.system(size: size.title, weight: .bold))
+                        .monospacedDigit().fixedSize().help(UsageText.exact(counts?.total))
+                }
+                if let selected {
+                    IconButton("查看会话、所属工作树和精确用量", "info.circle") { info = true }
+                        .foregroundStyle(Ink.muted)
+                        .popover(isPresented: $info) {
+                            UsageInfo(title: name + " · " + board.title(selected.session.tree), data: data, incomplete: false, range: range)
+                        }
+                }
+            }.frame(height: 34)
+            if usage.unavailableEditor {
+                Text("该会话没有归属于此项目的用量记录").foregroundStyle(Ink.muted)
+            } else if let counts, counts.total > 0 {
+                UsageBreakdown(counts: counts, size: size)
+                    .id(selected?.id).contextMenu {
+                        if let data {
+                            Button("复制精确用量") { SystemAction.copy(range + "\n" + UsageText.detail(data)) }
+                        }
+                    }
             } else {
-                Label("没有可核对的本机记录", systemImage: "chart.bar.xaxis").foregroundStyle(Ink.muted)
+                Text(counts == nil ? "没有可核对的本机记录" : "所选时段没有新增用量")
+                    .foregroundStyle(Ink.muted).font(.system(size: 15)).padding(.top, 18)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(compact ? 15 : 22)
-            .id(selected?.id)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-struct UsageInfo: View {
-    let group: TokenGroup
-    let period: TokenPeriod
-    let incomplete: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("项目用量 · " + period.rawValue).font(.system(size: 18, weight: .bold))
-            if let data = group.measurement {
-                UsageBreakdown(data: data, period: period, side: 175)
-            }
-            UsageFootnote(data: group.measurement, group: group, incomplete: incomplete)
-        }.padding(21).frame(width: 376).foregroundStyle(Ink.main).background(Ink.paper)
-    }
-}
-
-private struct UsageFootnote: View {
-    let data: TokenMeasurement?
-    let group: TokenGroup?
-    let incomplete: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let group { Text(UsageText.coverage(group)) }
-            if data != nil { Text(UsageText.span(data)) }
-            if data == nil && group == nil { Text("暂无本机用量记录") }
-            if incomplete || data?.partial == true {
-                Label("部分记录无法核实", systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold)
-            }
-            if data?.estimatedBaseline == true { Text("派生会话仅计首条记录后的增长") }
-            if let data, data.resets > 0 { Text("计数重置 \(data.resets) 次，已分段累计") }
-        }.font(.system(size: 13)).foregroundStyle(Ink.muted).help("本机日志中的 Token 记录，不代表账户额度或积分")
-    }
-}
-
-/// Select one component at a time. Reasoning is already included in output.
+/// The strip partitions all Tokens. The idle ring compares cached input to input alone.
 private struct UsageBreakdown: View {
     enum Component: String, CaseIterable {
         case cached = "缓存输入"
@@ -357,99 +261,78 @@ private struct UsageBreakdown: View {
             }
         }
     }
-    let data: TokenMeasurement
-    let period: TokenPeriod
-    let side: CGFloat
+
+    let counts: TokenCounts
+    let size: ReadingSize
     @State private var selection: Component?
 
     var body: some View {
-        let counts = data.period
-        let number = selection?.value(counts) ?? counts.total
-        let label = selection?.rawValue ?? (period == .all ? "累计用量" : "时段用量")
-        VStack(spacing: 16) {
-            ZStack {
-                Circle().strokeBorder(Ink.edge, lineWidth: side * 0.105)
-                if counts.total > 0 {
+        GeometryReader { proxy in
+            let side = min(206, proxy.size.height - 6, max(95, proxy.size.width * 0.44))
+            HStack(spacing: min(32, max(12, proxy.size.width * 0.05))) {
+                ring(side: side)
+                VStack(spacing: 0) {
+                    partsBar
                     ForEach(Component.allCases, id: \.self) { part in
-                        slice(part, counts)
-                    }
-                }
-                Button { selection = nil } label: {
-                    VStack(spacing: 4) {
-                        Text(label).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.muted)
-                        Text(UsageText.value(number))
-                            .font(.system(size: min(36, side * 0.17), weight: .bold, design: .rounded))
-                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.57)
-                            .foregroundStyle(Ink.main)
-                    }.frame(width: side * 0.71).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .help(selection == nil ? UsageText.periodTotal(data) : UsageText.exact(number) + " · 返回总量")
-                    .accessibilityLabel(label).accessibilityValue(UsageText.exact(number))
-            }.frame(width: side, height: side)
-            if counts.total > 0 {
-                HStack(spacing: 4) {
-                    ForEach(Component.allCases, id: \.self) { part in
+                        let value = part.value(counts)
                         Button { select(part) } label: {
-                            HStack(spacing: 5) {
-                                Circle().fill(part.color).frame(width: 9, height: 9)
-                                Text(part.rawValue).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                            }.padding(.horizontal, 6).frame(height: 31)
-                                .foregroundStyle(selection == part ? Ink.accent : Ink.main)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 6) {
+                                Circle().fill(part.color).frame(width: 10, height: 10)
+                                Text(part.rawValue).fontWeight(.medium)
+                                Spacer(minLength: 0)
+                                Text(UsageText.value(value)).fontWeight(.semibold).monospacedDigit()
+                            }
+                            .font(.system(size: min(size.treeText + 1, proxy.size.width / 22)))
+                            .lineLimit(1).minimumScaleFactor(0.76)
+                            .foregroundStyle(selection == part ? Ink.accent : Ink.main)
+                            .frame(maxHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selection == part ? .isSelected : [])
-                            .accessibilityValue(UsageText.exact(part.value(counts)))
-                            .help(part.rawValue + " " + UsageText.exact(part.value(counts)))
+                            .accessibilityLabel(part.rawValue).accessibilityValue(UsageText.exact(value))
+                            .help(part.rawValue + " " + UsageText.exact(value, reasoning: part == .output ? counts.reasoning : nil))
                     }
-                }.fixedSize()
-            }
-            if let selection {
-                Hairline()
-                VStack(spacing: 6) {
-                    if selection == .output && counts.reasoning > 0 {
-                        Text("其中推理输出 " + UsageText.value(counts.reasoning)).help(UsageText.exact(counts.reasoning))
-                    } else {
-                        let fraction = Double(number) / Double(max(1, counts.total))
-                        Text("占总用量 " + fraction.formatted(.percent.precision(.fractionLength(0...1))))
-                    }
+                }.frame(maxHeight: min(proxy.size.height, side))
+            }.frame(maxHeight: .infinity)
+        }
+    }
+
+    private var partsBar: some View {
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                ForEach(Component.allCases, id: \.self) { part in
+                    let width = proxy.size.width * CGFloat(part.value(counts)) / CGFloat(counts.total)
+                    Rectangle().fill(part.color)
+                        .frame(width: width)
+                        .opacity(selection == nil || selection == part ? 1 : 0.3)
+                        .onTapGesture { select(part) }
                 }
-            } else if data.lifetime.total > counts.total || counts.cacheRate != nil {
-                Hairline()
-                HStack(spacing: 14) {
-                    if data.lifetime.total > counts.total {
-                        Text("累计 " + UsageText.value(data.lifetime.total))
-                            .help(UsageText.exact(data.lifetime.total))
-                    }
-                    if counts.cacheRate != nil { Text("输入缓存率 " + UsageText.rate(counts)) }
-                }
-            }
-        }.frame(maxWidth: .infinity)
-            .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.muted).monospacedDigit()
-            .contextMenu { Button("复制精确用量") { SystemAction.copy(UsageText.detail(data)) } }
-            .onChange(of: counts.total) { _, newValue in
-                if newValue == 0 { selection = nil }
-            }
+            }.clipShape(Capsule())
+        }.frame(height: 8).padding(.bottom, 7).accessibilityHidden(true)
+    }
+
+    private func ring(side: CGFloat) -> some View {
+        let fraction = selection.map { Double($0.value(counts)) / Double(counts.total) } ?? counts.cacheRate
+        let value = fraction?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—"
+        let caption = selection == nil ? "输入缓存率" : "占总用量"
+        let color = selection?.color ?? Ink.branch
+        let weight = side * 0.087
+        return Button { selection = nil } label: {
+            ZStack {
+                Circle().strokeBorder(Ink.edge, lineWidth: weight)
+                Circle().inset(by: weight / 2).trim(from: 0, to: CGFloat(fraction ?? 0))
+                    .stroke(color, style: StrokeStyle(lineWidth: weight))
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 3) {
+                    Text(value).font(.system(size: min(32, side * 0.18), weight: .bold, design: .rounded))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                    Text(caption).font(.system(size: min(15, side * 0.114), weight: .medium)).foregroundStyle(Ink.muted)
+                }.frame(width: side * 0.76)
+            }.frame(width: side, height: side).contentShape(Circle())
+        }.buttonStyle(.plain)
+            .help(selection == nil ? "缓存输入占所有输入的比例" : "点按返回输入缓存率")
+            .accessibilityLabel(caption).accessibilityValue(value)
     }
 
     private func select(_ part: Component) {
         selection = selection == part ? nil : part
-    }
-
-    private func slice(_ part: Component, _ counts: TokenCounts) -> some View {
-        let offset: Int64
-        switch part {
-        case .cached: offset = 0
-        case .uncached: offset = counts.cached
-        case .output: offset = counts.input
-        }
-        let start = CGFloat(offset) / CGFloat(counts.total)
-        let end = CGFloat(offset + part.value(counts)) / CGFloat(counts.total)
-        let weight = side * 0.105
-        let arc = Circle().inset(by: weight / 2).trim(from: start, to: end)
-            .stroke(style: StrokeStyle(lineWidth: weight))
-        return Button { select(part) } label: {
-            arc.fill(part.color).contentShape(arc)
-        }.buttonStyle(.plain)
-            .rotationEffect(.degrees(-90)).opacity(selection == nil || selection == part ? 1 : 0.22)
-            .accessibilityHidden(true)
     }
 }

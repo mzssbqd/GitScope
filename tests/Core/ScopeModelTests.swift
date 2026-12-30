@@ -290,7 +290,7 @@ final class ScopeModelTests: XCTestCase {
         let (model, _, _, _, tree, other) = try fixture()
         defer { model.stop() }
         let browser = BrowserState()
-        XCTAssertEqual(DetailPage.allCases, [.history, .worktrees, .changes])
+        XCTAssertEqual(DetailPage.allCases, [.history, .usage, .changes])
         XCTAssertEqual(browser.page, .history)
         model.focus = Focus(phase: .ready, mode: .recent, targets: [tree])
         browser.selectInitial(model)
@@ -325,26 +325,78 @@ final class ScopeModelTests: XCTestCase {
         let (model, _, _, _, a, b) = try fixture()
         defer { model.stop() }
         let browser = BrowserState()
-        browser.page = .worktrees
+        browser.page = .usage
         let usage = browser.board.usage
-        XCTAssertTrue(usage.expanded)
+        XCTAssertEqual(usage.period, .month)
         usage.open(a, sessionID: "first")
         usage.clear(keepingDisclosure: true)
-        XCTAssertEqual(usage.detail, .worktree(a))
+        XCTAssertEqual(usage.tree, a)
         XCTAssertEqual(usage.selectedSessionID, "first")
-        usage.detail = .worktrees
+        usage.showProject(byTree: true)
+        XCTAssertTrue(usage.byTree)
         XCTAssertNil(usage.selectedSessionID)
         usage.open(a, sessionID: "first")
         usage.open(a)
+        XCTAssertFalse(usage.byTree)
         XCTAssertNil(usage.selectedSessionID)
         usage.open(a, sessionID: "first")
-        browser.select(b, model: model, page: .worktrees)
-        XCTAssertNil(usage.detail)
+        browser.select(b, model: model, page: .usage)
+        XCTAssertNil(usage.tree)
         XCTAssertNil(usage.selectedSessionID)
         usage.open(b, sessionID: "other")
+        usage.toggle(.day(Date()))
         browser.page = .history
-        XCTAssertNil(usage.detail)
+        XCTAssertNil(usage.tree)
+        XCTAssertNil(usage.selection)
         XCTAssertNil(usage.selectedSessionID)
+    }
+
+    func testChartSelectionAndBackNavigationRetainTheUnderlyingScope() {
+        let usage = UsageBoard()
+        let tree = Worktree(root: "/a", gitDir: "/a/.git", commonDir: "/a/.git")
+        usage.toggle(.day(Date(timeIntervalSince1970: 1700000000)))
+        usage.open(tree, sessionID: "s")
+        XCTAssertTrue(usage.stepBack())
+        XCTAssertNil(usage.selectedSessionID)
+        XCTAssertEqual(usage.selection, .day(Date(timeIntervalSince1970: 1700000000)))
+        XCTAssertTrue(usage.stepBack())
+        XCTAssertNil(usage.selection)
+        XCTAssertEqual(usage.tree, tree)
+        XCTAssertTrue(usage.stepBack())
+        XCTAssertNil(usage.tree)
+        XCTAssertFalse(usage.stepBack())
+        usage.toggle(.interval(1))
+        usage.toggle(.interval(1))
+        XCTAssertNil(usage.selection)
+        usage.toggle(.day(Date()))
+        usage.period = .today
+        XCTAssertNil(usage.selection)
+    }
+
+    func testDrawerRevealsCurrentBranchesAndCanOpenAnEditorWithoutChangingTheFollowTarget() throws {
+        let (model, _, _, _, a, _) = try fixture()
+        defer { model.stop() }
+        let browser = BrowserState()
+        model.focus = Focus(phase: .ready, mode: .recent, targets: [a])
+        browser.selectInitial(model)
+        browser.page = .changes
+        browser.toggle(a.repositoryID, browsing: a)
+        browser.search = "hidden"
+        browser.filter = .dirty
+        browser.revealWorktrees(model)
+        XCTAssertTrue(browser.expanded(a.repositoryID, browsing: a))
+        XCTAssertTrue(model.showingSidebar)
+        XCTAssertTrue(browser.search.isEmpty)
+        XCTAssertEqual(browser.filter, .all)
+        XCTAssertEqual(browser.page, .changes)
+        XCTAssertNil(browser.board.usage.report)
+        browser.showUsage(for: a, editorID: "one", model: model)
+        XCTAssertEqual(browser.page, .usage)
+        XCTAssertNil(browser.board.usage.tree)
+        XCTAssertEqual(browser.board.usage.selectedSessionID, "one")
+        XCTAssertEqual(model.browsing, a)
+        XCTAssertFalse(browser.inspectingManually(model))
+        XCTAssertEqual(model.focus.targets, [a])
     }
 
     func testMissingUsageReaderEndsLoadingWithARetryableError() async throws {

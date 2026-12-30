@@ -2,7 +2,7 @@ import SwiftUI
 
 enum DetailPage: String, CaseIterable {
     case history = "提交图"
-    case worktrees = "工作树"
+    case usage = "Token 用量"
     case changes = "改动"
 }
 
@@ -14,6 +14,7 @@ enum MenuPreview {
 @MainActor
 struct WindowActions {
     var overview: (Worktree?, DetailPage) -> Void
+    var worktrees: (Worktree?) -> Void
     var preview: (Worktree, MenuPreview) -> Void
     var settings: () -> Void
     var selectFolder: () -> Void
@@ -154,14 +155,14 @@ struct PopoverView: View {
                 }.buttonStyle(.plain).help(tree.root + "\n" + model.focus.reason)
                     .contextMenu { Button("复制完整路径") { SystemAction.copy(tree.root) } }
                 if !tree.isBare {
-                    Button { actions.overview(tree, .worktrees) } label: {
+                    Button { actions.worktrees(tree) } label: {
                         HStack(spacing: 4) {
                             if concurrent != nil { Image(systemName: "person.2.fill") }
                             Text(label)
                             Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
                         }.font(Ink.caption).foregroundStyle(concurrent != nil ? Ink.gold : Ink.accent)
                             .frame(minHeight: 25).contentShape(Rectangle())
-                    }.buttonStyle(.plain).fixedSize().help(hint + "查看工作树\n" + tree.root)
+                    }.buttonStyle(.plain).fixedSize().help(hint + "在侧栏查看工作树\n" + tree.root)
                 }
                 Spacer(minLength: 0)
                 if model.loading.contains(tree) { ProgressView().controlSize(.mini) }
@@ -171,7 +172,7 @@ struct PopoverView: View {
                 IconButton("在 Finder 中显示\n" + tree.root, "folder") { SystemAction.reveal(tree.root) }
             }
             if let snapshot {
-                BranchLine(snapshot: snapshot) { actions.overview(tree, .worktrees) }
+                BranchLine(snapshot: snapshot) { actions.worktrees(tree) }
             }
         }
     }

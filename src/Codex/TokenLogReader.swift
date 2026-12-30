@@ -41,7 +41,7 @@ struct TokenSources: Equatable, Sendable {
     }
 }
 
-/// Lives only while a worktree list is mounted. Cache decoded counters, never JSONL text.
+/// Lives only while the Token page is visible. Cache decoded counters, never JSONL text.
 actor TokenLogReader {
     private struct Entry {
         let stamp: DirectoryStamp
