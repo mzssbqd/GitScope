@@ -278,6 +278,39 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(panel.history(for: current))
     }
 
+    func testCompactTokenUnitsAndRounding() {
+        XCTAssertEqual(UsageText.value(100_364_722), "100.4M")
+        XCTAssertEqual(UsageText.value(34_764_729, signed: true), "+34.8M")
+        XCTAssertEqual(UsageText.value(-34_764_729, signed: true), "-34.8M")
+        XCTAssertEqual(UsageText.value(1_200_000_000), "1.2B")
+        XCTAssertEqual(UsageText.value(999_949_999), "999.9M")
+        XCTAssertEqual(UsageText.value(999_950_000), "1B")
+        XCTAssertEqual(UsageText.value(-1_050_000_000), "-1.1B")
+        XCTAssertEqual(UsageText.value(1_000_000), "1M")
+    }
+
+    func testCompactTokenDisplayKeepsSmallDeltasZeroAndMissingDistinct() {
+        XCTAssertEqual(UsageText.value(nil, signed: true), "—")
+        XCTAssertEqual(UsageText.value(0, signed: true), "0")
+        XCTAssertEqual(UsageText.value(1, signed: true), "+0.000001M")
+        XCTAssertEqual(UsageText.value(-420, signed: true), "-0.0004M")
+        XCTAssertEqual(UsageText.value(1_300), "0.001M")
+        XCTAssertEqual(UsageText.value(103_177), "0.1M")
+        XCTAssertEqual(UsageText.value(925_488), "0.93M")
+    }
+
+    func testTokenHelpRetainsExactCountsAndReasoningSubset() {
+        let counts = TokenCounts(input: 34_661_552, cached: 33_736_064, output: 103_177,
+                                 reasoning: 21_345, total: 34_764_729)
+        let text = UsageText.detail(TokenMeasurement(lifetime: counts, period: counts))
+        XCTAssertTrue(text.contains("累计 34,764,729 · 时段增量 +34,764,729"))
+        XCTAssertTrue(text.contains("缓存输入 33,736,064 · 非缓存输入 925,488"))
+        XCTAssertTrue(text.contains("输出 103,177 · 其中推理 21,345"))
+        XCTAssertEqual(UsageText.exact(counts.output, reasoning: counts.reasoning), "103,177 · 其中推理输出 21,345")
+        XCTAssertEqual(UsageText.exact(nil), "无记录")
+        XCTAssertEqual(UsageText.exact(0, signed: true), "0")
+    }
+
     func testShorteningPreservesDistinctSuffix() {
         let title = "应用服务模块-开发环境-分支甲"
         XCTAssertEqual(title.shortened(to: 7), "应用服…分支甲")

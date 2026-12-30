@@ -1,8 +1,27 @@
 import SwiftUI
 
 enum UsageText {
-    static func value(_ count: Int64, signed: Bool = false) -> String {
-        (signed && count > 0 ? "+" : "") + count.formatted(.number.locale(Locale(identifier: "en_US")))
+    private static let locale = Locale(identifier: "en_US")
+
+    static func value(_ count: Int64?, signed: Bool = false) -> String {
+        guard let count else { return "—" }
+        guard count != 0 else { return "0" }
+        let magnitude = count.magnitude
+        // Promote 999.95M at the same boundary where one decimal would show 1000M.
+        let billions = magnitude >= 999_950_000
+        let scaled = Decimal(count) / (billions ? 1_000_000_000 : 1_000_000)
+        // Below a million, retain at least the first nonzero digit for small deltas.
+        let places = magnitude >= 1_000_000 ? 1 : max(2, 7 - String(magnitude).count)
+        let number = scaled.formatted(.number.locale(locale).grouping(.never)
+            .precision(.fractionLength(0...places)).rounded(rule: .toNearestOrAwayFromZero))
+        return (signed && count > 0 ? "+" : "") + number + (billions ? "B" : "M")
+    }
+
+    static func exact(_ count: Int64?, signed: Bool = false, reasoning: Int64? = nil) -> String {
+        guard let count else { return "无记录" }
+        var text = (signed && count > 0 ? "+" : "") + count.formatted(.number.locale(locale))
+        if let reasoning { text += " · 其中推理输出 " + reasoning.formatted(.number.locale(locale)) }
+        return text
     }
 
     static func rate(_ count: TokenCounts) -> String {
@@ -21,9 +40,9 @@ enum UsageText {
     static func detail(_ value: TokenMeasurement?) -> String {
         guard let value else { return "没有可核对的本机记录" }
         let range = value.period
-        var lines = ["记录范围  " + span(value), "累计 \(Self.value(value.lifetime.total)) · 时段增量 \(Self.value(range.total))",
-                     "缓存输入 \(Self.value(range.cached)) · 非缓存输入 \(Self.value(range.uncached))",
-                     "输出 \(Self.value(range.output)) · 其中推理 \(Self.value(range.reasoning))",
+        var lines = ["记录范围  " + span(value), "累计 \(Self.exact(value.lifetime.total)) · 时段增量 \(Self.exact(range.total, signed: true))",
+                     "缓存输入 \(Self.exact(range.cached)) · 非缓存输入 \(Self.exact(range.uncached))",
+                     "输出 \(Self.exact(range.output)) · 其中推理 \(Self.exact(range.reasoning))",
                      "缓存占输入 \(rate(range))"]
         if value.resets > 0 { lines.append("计数重置 \(value.resets) 次，已分段累计") }
         if value.estimatedBaseline { lines.append("派生会话仅计首条记录后的增长") }
@@ -62,7 +81,7 @@ struct ProjectUsageBar: View {
                         } else { ProgressView().controlSize(.mini) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityValue(usage.expanded ? "已展开" : "已收起")
+                    .accessibilityValue((usage.expanded ? "已展开，" : "已收起，") + UsageText.detail(project?.measurement))
                     .help(usage.error ?? (usage.expanded ? "收起项目用量" : "展开项目用量") +
                           "\n" + UsageText.detail(project?.measurement))
                 Spacer(minLength: 4)
@@ -86,8 +105,7 @@ struct ProjectUsageBar: View {
                     HStack(spacing: 20) {
                         metric("缓存输入", data.period.cached)
                         metric("非缓存输入", data.period.uncached)
-                        metric("输出", data.period.output)
-                            .help("含推理输出 " + UsageText.value(data.period.reasoning))
+                        metric("输出", data.period.output, reasoning: data.period.reasoning)
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text("输入缓存率").font(Ink.caption).foregroundStyle(Ink.muted)
@@ -117,12 +135,14 @@ struct ProjectUsageBar: View {
         }.padding(.horizontal, 18).background(Ink.paper)
     }
 
-    private func metric(_ label: String, _ count: Int64) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func metric(_ label: String, _ count: Int64, reasoning: Int64? = nil) -> some View {
+        let exact = UsageText.exact(count, reasoning: reasoning)
+        return VStack(alignment: .leading, spacing: 4) {
             Text(label).font(Ink.caption).foregroundStyle(Ink.muted)
             Text(UsageText.value(count)).font(.system(size: 17, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.74).textSelection(.enabled)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(exact)
+        }.frame(maxWidth: .infinity, alignment: .leading).help(exact)
     }
 }
 
@@ -136,7 +156,7 @@ struct WorktreeUsageButton: View {
             let delta = group.measurement?.period.total
             Button { usage.toggle(tree) } label: {
                 HStack(spacing: 6) {
-                    Text(delta.map { UsageText.value($0, signed: usage.period != .all) } ?? "—")
+                    Text(UsageText.value(delta, signed: usage.period != .all))
                         .foregroundStyle((delta ?? 0) > 0 ? Ink.accent : Ink.muted)
                         .font(.system(size: 13, weight: .medium)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.78)
@@ -212,18 +232,20 @@ struct WorktreeUsageDetail: View {
     }
 
     @ViewBuilder private func numbers(_ data: TokenMeasurement?) -> some View {
-        number(data?.lifetime.total)
-        if period != .all { number(data?.period.total, delta: true) }
-        number(data?.period.cached)
-        number(data?.period.uncached)
-        number(data?.period.output).help(data.map { "其中推理输出 " + UsageText.value($0.period.reasoning) } ?? "无记录")
+        number("累计", data?.lifetime.total)
+        if period != .all { number("时段增量", data?.period.total, delta: true) }
+        number("缓存输入", data?.period.cached)
+        number("非缓存输入", data?.period.uncached)
+        number("输出", data?.period.output, reasoning: data?.period.reasoning)
         Text(data.map { UsageText.rate($0.period) } ?? "—").frame(width: 64, alignment: .trailing)
     }
 
-    private func number(_ count: Int64?, delta: Bool = false) -> some View {
-        Text(count.map { UsageText.value($0, signed: delta) } ?? "—")
+    private func number(_ label: String, _ count: Int64?, delta: Bool = false, reasoning: Int64? = nil) -> some View {
+        let exact = UsageText.exact(count, signed: delta, reasoning: reasoning)
+        return Text(UsageText.value(count, signed: delta))
             .foregroundStyle(delta && (count ?? 0) > 0 ? Ink.accent : count == nil ? Ink.subtle : Ink.main)
             .lineLimit(1).minimumScaleFactor(0.72).padding(.leading, 10)
             .frame(width: numberWidth, alignment: .trailing)
+            .accessibilityLabel(label).accessibilityValue(exact).help(label + " " + exact)
     }
 }
