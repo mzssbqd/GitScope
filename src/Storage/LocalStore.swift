@@ -1,5 +1,11 @@
 import Foundation
 
+extension Bundle {
+    /// A separately signed review build can run alongside the installed app.
+    var isGitScopeReview: Bool { bundleIdentifier == "local.gitscope.review" }
+    var gitScopeName: String { isGitScopeReview ? "GitScope Review" : "GitScope" }
+}
+
 struct ProjectGroup: Codable, Equatable, Identifiable, Sendable {
     let directory: String
     var trees: [Worktree]
@@ -112,7 +118,7 @@ final class LocalStore: @unchecked Sendable {
 
     static var applicationDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("GitScope", isDirectory: true)
+            .appendingPathComponent(Bundle.main.gitScopeName, isDirectory: true)
     }
 
     func load() throws -> Library {

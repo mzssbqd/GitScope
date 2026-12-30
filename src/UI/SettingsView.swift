@@ -45,11 +45,12 @@ struct SettingsView: View {
                 }
                 Spacer()
                 Button(action: actions.exit) {
-                    Label("退出 GitScope", systemImage: "power")
+                    Label(Bundle.main.isGitScopeReview ? "退出检查版" : "退出 GitScope", systemImage: "power")
                 }.buttonStyle(.plain).padding(.leading, 12).padding(.bottom, 10)
                 let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
                 let revision = Bundle.main.infoDictionary?["GitScopeRevision"] as? String ?? ""
-                Text("GitScope  \(version)").font(Ink.caption).foregroundStyle(Ink.muted)
+                Text(Bundle.main.gitScopeName + "  " + version).font(Ink.caption).foregroundStyle(Ink.muted)
+                    .lineLimit(1).minimumScaleFactor(0.85)
                     .help(revision).padding(.leading, 12).padding(.bottom, 20)
             }.padding(.horizontal, 10).frame(width: 163).background(Ink.sidebar)
             Hairline(vertical: true)

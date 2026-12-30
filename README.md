@@ -27,6 +27,8 @@ open /Applications/GitScope.app
 
 Debug 构建、单元测试和其他工作树的构建不会安装。若只想编译，首次构建时跳过 `git config`，或执行 `git config --local --unset gitscope.installRoot` 关闭自动安装。此时 Release 产物位于 `tmp/build/Build/Products/GitScope.noindex/Release/GitScope.app`。
 
+运行 `scripts/build.sh review` 可生成 `outputs/review/GitScope Review.app`。检查版使用独立的应用标识、偏好设置和项目记录，可与正式版并行运行，不会安装到「应用程序」。
+
 启动后，在 Codex 桌面端打开本地项目会话。要单独查看一个仓库，按 ⌘O 添加目录，点图钉即可固定。手动模式无需运行 Codex。
 
 ## 提交图

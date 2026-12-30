@@ -291,7 +291,7 @@ struct PopoverView: View {
             IconButton("刷新 ⌘R", "arrow.clockwise") { model.poll(refresh: true) }.keyboardShortcut("r")
             Hairline(vertical: true).frame(height: 16)
             IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
-            IconButton("退出 GitScope ⌘Q", "power", action: actions.exit).keyboardShortcut("q")
+            IconButton("退出 " + Bundle.main.gitScopeName + " ⌘Q", "power", action: actions.exit).keyboardShortcut("q")
         }.padding(.leading, 17).padding(.trailing, 11).frame(height: 38).background(Ink.canvas)
     }
 }

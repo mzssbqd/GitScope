@@ -133,10 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             menuItem.submenu = children
             return children
         }
-        let application = submenu("GitScope")
+        let application = submenu(Bundle.main.gitScopeName)
         application.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         application.addItem(.separator())
-        application.addItem(withTitle: "退出 GitScope", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.addItem(withTitle: "退出 " + Bundle.main.gitScopeName, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("文件")
         file.addItem(withTitle: "全部仓库", action: #selector(showAll), keyEquivalent: "1").target = self
         file.addItem(withTitle: "添加项目…", action: #selector(selectProject), keyEquivalent: "o").target = self
@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开 GitScope", action: #selector(showWorkspace), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "打开 " + Bundle.main.gitScopeName, action: #selector(showWorkspace), keyEquivalent: "").target = self
         menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: "").target = self
         menu.addItem(.separator())
         let toggle = menu.addItem(withTitle: "在菜单栏显示", action: #selector(toggleMenuBar), keyEquivalent: "")
@@ -302,8 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         }
         guard label != lastLabel, let button = item.button else { return }
         lastLabel = label
-        let image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: "GitScope")
-            ?? NSImage(systemSymbolName: "scope", accessibilityDescription: "GitScope")
+        let image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: Bundle.main.gitScopeName)
+            ?? NSImage(systemSymbolName: "scope", accessibilityDescription: Bundle.main.gitScopeName)
         image?.isTemplate = true
         button.image = image
         let title = collapsedLabel ? "" : label.title
@@ -312,8 +312,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if !title.isEmpty && !verification {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.checkMenuSpace() }
         }
-        button.toolTip = label.help
-        button.setAccessibilityLabel("GitScope " + label.title)
+        button.toolTip = Bundle.main.isGitScopeReview ? Bundle.main.gitScopeName + "\n" + label.help : label.help
+        button.setAccessibilityLabel(Bundle.main.gitScopeName + " " + label.title)
         button.setAccessibilityHelp(label.help)
     }
 
@@ -443,7 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             else { browser.select(target, model: model, page: page) }
         } else { browser.selectInitial(model) }
         if overviewWindow == nil {
-            overviewWindow = window("GitScope · 全部仓库", size: NSSize(width: 1080, height: 694),
+            overviewWindow = window(Bundle.main.gitScopeName + " · 全部仓库", size: NSSize(width: 1080, height: 694),
                                     minimum: NSSize(width: 760, height: 545),
                                     content: OverviewView(model: model, browser: browser, actions: actions))
         }
@@ -458,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.performClose(nil)
         login.refresh()
         if settingsWindow == nil {
-            settingsWindow = window("GitScope 设置", size: NSSize(width: 820, height: 640),
+            settingsWindow = window(Bundle.main.gitScopeName + " 设置", size: NSSize(width: 820, height: 640),
                                     minimum: NSSize(width: 750, height: 530),
                                     content: SettingsView(model: model, login: login, actions: actions))
         }

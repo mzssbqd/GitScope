@@ -724,6 +724,10 @@ def exercise(executable, fixture, options):
     try:
         first = client.target("Aurora", "main")
         result.update(revision=client.ready["revision"], startMs=round((time.monotonic() - client.start_time) * 1000, 2))
+        if "supportFolder" in client.ready:
+            expected = "GitScope Review" if client.ready["bundle"] == "local.gitscope.review" else "GitScope"
+            assert client.ready["supportFolder"] == expected, client.ready
+            result["supportFolder"] = expected
         assert first["dirty"] == [3] and first["density"] == "紧凑", first
         assert first["page"] == "提交图", first
         assert client.query("check")["health"]
@@ -793,6 +797,8 @@ def exercise(executable, fixture, options):
                 client.wait(lambda r: r.get("raw") and r["inIndex"] and not r["inWorktree"])
                 capture(client, options.capture, "index")
                 client.query("number-view")
+                client.wait(lambda r: r.get("numbered") and r["inIndex"] and not r["inWorktree"])
+                capture(client, options.capture, "staged-numbered")
                 client.query("unstaged")
                 client.wait(lambda r: r.get("numbered") and r["inWorktree"] and not r["inIndex"])
                 client.query("search-file")

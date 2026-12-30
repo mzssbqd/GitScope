@@ -45,7 +45,8 @@ final class BundleCheck {
         }
         pulse = timer
         RunLoop.main.add(timer, forMode: .common)
-        emit(["ready": true, "revision": Bundle.main.infoDictionary?["GitScopeRevision"] as? String ?? ""])
+        emit(["ready": true, "revision": Bundle.main.infoDictionary?["GitScopeRevision"] as? String ?? "",
+              "bundle": Bundle.main.bundleIdentifier ?? "", "supportFolder": LocalStore.applicationDirectory.lastPathComponent])
         while let line = await Task.detached(priority: .utility, operation: { readLine() }).value {
             if line == "quit" { break }
             do {
