@@ -94,7 +94,8 @@ struct TokenLog: Sendable {
                 // A component below the parent's last reading proves an independent start.
                 // With no clear evidence, include only growth beyond the first reading.
                 let shared = previous?.last?.counts
-                if shared.map({ first.counts.subtracting($0).valid }) ?? (parentLog?.samples.isEmpty != false) {
+                // Later parent events cannot establish the value at fork time.
+                if shared.map({ first.counts.subtracting($0).valid }) ?? true {
                     inherited = 1
                     result.estimatedBaseline = true
                 }

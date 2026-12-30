@@ -86,6 +86,18 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(reset.resets, 1)
     }
 
+    func testLaterParentSamplesCannotEstablishTheForkBaseline() throws {
+        // The parent exists, but its records before the fork are missing.
+        let parent = TokenLog(samples: [sample(-10, 24)])
+        let child = TokenLog(created: end.addingTimeInterval(-90), parent: "parent",
+                             samples: [sample(-80, 15), sample(-30, 18), sample(-20, 19)])
+        let result = try XCTUnwrap(child.measure(from: end.addingTimeInterval(-60), through: end, parentLog: parent))
+        XCTAssertTrue(result.estimatedBaseline)
+        XCTAssertEqual(result.lifetime, sample(0, 4).counts)
+        XCTAssertEqual(result.period, sample(0, 4).counts)
+        XCTAssertEqual(result.first, end.addingTimeInterval(-30))
+    }
+
     func testOneIDOneCheckoutAndWeightedCacheRate() throws {
         let a = TokenSession(id: "a", cwd: main.root, tree: main, name: "相同名称", archived: true)
         let b = TokenSession(id: "b", cwd: linked.root, tree: linked, name: "相同名称", archived: false)
