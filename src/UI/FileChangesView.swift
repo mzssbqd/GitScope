@@ -43,6 +43,7 @@ private struct FileQuery: Hashable {
 }
 
 struct FileChangesView: View {
+    @Environment(\.workspaceSpacing) private var spacing
     let snapshot: GitSnapshot
     @Bindable var browser: BrowserState
     let git: GitClient
@@ -127,12 +128,12 @@ struct FileChangesView: View {
     private func files(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                ScopeSearch(placeholder: "筛选文件", query: $browser.fileQuery)
+                ScopeSearch(placeholder: "筛选文件", query: $browser.fileQuery, prominent: true)
                 if !query.term.isEmpty || items.count > 999 {
                     Text("\(items.count)").font(Ink.caption).monospacedDigit()
                         .foregroundStyle(Ink.muted).fixedSize().help("当前列表的改动文件数")
                 }
-            }.padding(.horizontal, 10).frame(height: 44)
+            }.padding(.horizontal, 11).frame(height: spacing.toolbarHeight)
             if items.isEmpty {
                 if completed == query {
                     Text("没有匹配的文件").font(.system(size: 14)).foregroundStyle(Ink.muted)
@@ -140,7 +141,7 @@ struct FileChangesView: View {
                 } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
             } else {
                 ChangeTable(files: items, date: snapshot.readAt, term: query.term,
-                            selection: browser.selectedFile, compact: compact) { change in
+                            selection: browser.selectedFile, compact: compact, size: preferences.readingSize) { change in
                     browser.selectedFile = change.id
                     browser.compactDetail = compact
                 }.padding(.bottom, 6)
@@ -210,6 +211,7 @@ struct PatchPages: Equatable, Sendable {
 }
 
 private struct DiffPane: View {
+    @Environment(\.workspaceSpacing) private var spacing
     let git: GitClient
     let snapshot: GitSnapshot
     let change: FileChange
@@ -229,7 +231,8 @@ private struct DiffPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                Text(change.displayPath).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Text(change.displayPath).font(.system(size: preferences.readingSize.title, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled).help(change.displayPath)
                 Spacer(minLength: 0)
                 if partial {
@@ -246,7 +249,7 @@ private struct DiffPane: View {
                     Hairline(vertical: true).frame(height: 19).padding(.horizontal, 3)
                     controls(patch, expanded: false)
                 }
-            }.padding(.horizontal, 13).frame(height: 44)
+            }.padding(.horizontal, 13).frame(height: spacing.toolbarHeight)
             Hairline()
             switch content {
             case nil:

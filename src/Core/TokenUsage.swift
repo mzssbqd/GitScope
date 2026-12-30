@@ -72,6 +72,46 @@ struct TokenSample: Equatable, Sendable {
     let counts: TokenCounts
 }
 
+/// One bounded histogram for the project, built from the same accepted deltas as its total.
+/// A reading on the right boundary belongs to the final interval.
+struct TokenTimeline: Equatable, Sendable {
+    let start: Date
+    let end: Date
+    private let step: TimeInterval
+    private(set) var values: [Int64]
+
+    init(period: TokenPeriod, through end: Date, earliest: Date?, calendar: Calendar = .current) {
+        self.end = end
+        start = period == .all ? min(earliest ?? end, end) : period.start(at: end, calendar: calendar)
+        let duration = end.timeIntervalSince(start)
+        switch period {
+        case .hour: step = 300
+        case .day: step = 3600
+        case .week: step = 12 * 3600
+        case .month: step = 24 * 3600
+        case .today:
+            // Keep earlier columns fixed as the day progresses. Only the last bucket can be partial.
+            step = duration <= 7200 ? 300 : duration <= 21600 ? 900 : 1800
+        case .all:
+            step = max(300, ceil(duration / 24 / 60) * 60)
+        }
+        values = Array(repeating: 0, count: max(1, Int(ceil(duration / step))))
+    }
+
+    func boundary(_ index: Int) -> Date {
+        if index <= 0 { return start }
+        if index >= values.count { return end }
+        return start.addingTimeInterval(step * Double(index))
+    }
+
+    mutating func record(_ time: Date, total: Int64) throws {
+        guard time >= start, time <= end, total > 0 else { return }
+        let index = min(values.count - 1, Int(time.timeIntervalSince(start) / step))
+        guard values[index] <= Int64.max - total else { throw CodexReadError.invalid }
+        values[index] += total
+    }
+}
+
 struct TokenLog: Sendable {
     var created: Date?
     var parent: String?
@@ -80,7 +120,8 @@ struct TokenLog: Sendable {
 
     /// Some forks copy the parent's events with new timestamps. Only compare parents
     /// already in this project's verified set. Never fetch a parent by an untrusted ID.
-    func measure(from start: Date, through end: Date, parentLog: TokenLog?) throws -> TokenMeasurement? {
+    func measure(from start: Date, through end: Date, parentLog: TokenLog?,
+                 onDelta: (Date, Int64) throws -> Void = { _, _ in }) throws -> TokenMeasurement? {
         let eligible = samples.prefix { $0.time <= end }
         guard let first = eligible.first else { return nil }
         var result = TokenMeasurement(partial: partial)
@@ -114,7 +155,10 @@ struct TokenLog: Sendable {
             }
             prior = sample.counts
             try result.lifetime.add(delta)
-            if sample.time >= start { try result.period.add(delta) }
+            if sample.time >= start {
+                try result.period.add(delta)
+                try onDelta(sample.time, delta.total)
+            }
             if result.first == nil { result.first = sample.time }
             result.last = sample.time
         }
@@ -173,6 +217,7 @@ struct TokenReport: Sendable {
     let asOf: Date
     let project: TokenGroup
     let worktrees: [Worktree: TokenGroup]
+    let timeline: TokenTimeline
     let incompleteScan: Bool
 
     init(sessions: [TokenSession], logs: [String: TokenLog], period: TokenPeriod, now: Date,
@@ -181,12 +226,16 @@ struct TokenReport: Sendable {
         asOf = now
         self.incompleteScan = incompleteScan
         let start = period.start(at: now)
+        let earliest = period == .all ? sessions.lazy.compactMap { logs[$0.id]?.samples.first?.time }.min() : nil
+        var chart = TokenTimeline(period: period, through: now, earliest: earliest)
         var seen = Set<String>()
         var rows = [SessionTokens]()
         for session in sessions where seen.insert(session.id).inserted {
             try Task.checkCancellation()
             let log = logs[session.id]
-            let measurement = try log?.measure(from: start, through: now, parentLog: log?.parent.flatMap { logs[$0] })
+            let measurement = try log?.measure(from: start, through: now, parentLog: log?.parent.flatMap { logs[$0] }) {
+                try chart.record($0, total: $1)
+            }
             rows.append(SessionTokens(session: session, measurement: measurement))
         }
         rows.sort {
@@ -195,6 +244,7 @@ struct TokenReport: Sendable {
             return left == right ? $0.id < $1.id : left > right
         }
         project = try TokenGroup(rows)
+        timeline = chart
         worktrees = try Dictionary(grouping: rows, by: { $0.session.tree }).mapValues(TokenGroup.init)
     }
 }

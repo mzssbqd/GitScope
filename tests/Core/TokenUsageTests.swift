@@ -116,6 +116,81 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(report.worktrees[linked]?.covered, 1)
     }
 
+    func testHistogramUsesAcceptedDeltasIncludingBothPeriodBoundaries() throws {
+        let session = TokenSession(id: "a", cwd: main.root, tree: main, name: "调整布局", archived: false)
+        let log = TokenLog(samples: [
+            sample(-4000, 10), sample(-3600, 12), sample(-3300, 13), sample(-3200, 14, cache: 0),
+            sample(-3100, 15), sample(-300, 1), sample(0, 3), sample(1, 100)
+        ])
+        let report = try TokenReport(sessions: [session, session], logs: ["a": log], period: .hour, now: end)
+        let chart = report.timeline
+        XCTAssertEqual(chart.values, [24, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36])
+        XCTAssertEqual(chart.boundary(0), end.addingTimeInterval(-3600))
+        XCTAssertEqual(chart.boundary(1), end.addingTimeInterval(-3300))
+        XCTAssertEqual(chart.boundary(12), end)
+        XCTAssertEqual(chart.values.reduce(0, +), report.project.measurement?.period.total)
+        XCTAssertEqual(report.project.measurement?.resets, 1)
+        XCTAssertEqual(report.project.measurement?.partial, true)
+    }
+
+    func testTimelineMatchesAllPeriodsForReplayedForksAndMultipleCheckouts() throws {
+        let parent = TokenSession(id: "p", cwd: main.root, tree: main, name: "原会话", archived: true)
+        let fork = TokenSession(id: "f", cwd: linked.root, tree: linked, name: "新会话", archived: false)
+        let logs = [
+            "p": TokenLog(samples: [sample(-4_000_000, 2), sample(-90_000, 5), sample(-800, 7), sample(-10, 12)]),
+            "f": TokenLog(created: end.addingTimeInterval(-100), parent: "p",
+                          samples: [sample(-90, 2), sample(-89, 5), sample(-88, 7), sample(-8, 9)])
+        ]
+        for period in TokenPeriod.allCases {
+            let report = try TokenReport(sessions: [parent, fork, parent], logs: logs, period: period, now: end)
+            let chart = report.timeline
+            XCTAssertEqual(chart.end, end)
+            XCTAssertEqual(chart.values.reduce(0, +), report.project.measurement?.period.total, period.rawValue)
+            XCTAssertEqual(report.project.measurement?.lifetime.total, 14 * 12)
+            if period == .all {
+                XCTAssertEqual(chart.start, logs["p"]?.samples.first?.time)
+                XCTAssertLessThanOrEqual(chart.values.count, 24)
+            } else {
+                XCTAssertEqual(chart.start, period.start(at: end))
+            }
+        }
+    }
+
+    func testTimelineDistinguishesZeroFromMissingDataAndRejectsOverflow() throws {
+        let session = TokenSession(id: "a", cwd: main.root, tree: main, name: "新会话", archived: false)
+        let missing = try TokenReport(sessions: [session], logs: [:], period: .all, now: end)
+        XCTAssertNil(missing.project.measurement)
+        XCTAssertEqual(missing.timeline.values, [0])
+        let recorded = try TokenReport(sessions: [session], logs: ["a": TokenLog(samples: [sample(0, 0)])],
+                                       period: .all, now: end)
+        XCTAssertEqual(recorded.project.measurement?.period.total, 0)
+        var chart = recorded.timeline
+        try chart.record(end.addingTimeInterval(-1), total: 1)
+        try chart.record(end.addingTimeInterval(1), total: 1)
+        XCTAssertEqual(chart.values, [0])
+        try chart.record(end, total: .max)
+        XCTAssertThrowsError(try chart.record(end, total: 1))
+        XCTAssertEqual(chart.values, [.max])
+    }
+
+    func testTodayKeepsHalfHourlyBoundariesAsTheLastColumnGrows() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let midnight = calendar.startOfDay(for: end)
+        func chart(_ time: TimeInterval) -> TokenTimeline {
+            TokenTimeline(period: .today, through: midnight.addingTimeInterval(time), earliest: nil, calendar: calendar)
+        }
+        let early = chart(12 * 3600 + 10)
+        let late = chart(12 * 3600 + 2200)
+        XCTAssertEqual(early.start, midnight)
+        XCTAssertEqual(early.values.count, 25)
+        XCTAssertEqual(late.values.count, 26)
+        XCTAssertEqual(early.boundary(24), late.boundary(24))
+        XCTAssertEqual(early.boundary(25), early.end)
+        XCTAssertEqual(late.boundary(25), midnight.addingTimeInterval(12.5 * 3600))
+        XCTAssertEqual(chart(0).values, [0])
+    }
+
     func testTodayUsesLocalCalendarAndRollingWindowsUseRealHours() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))

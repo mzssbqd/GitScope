@@ -4,6 +4,12 @@ import Observation
 /// The JSONL scan runs independently of the three-second editor checks and Git refreshes.
 @MainActor @Observable
 final class UsageBoard {
+    enum Detail: Hashable {
+        case project
+        case worktrees
+        case worktree(Worktree)
+    }
+
     struct Request: Equatable {
         let trees: [Worktree]
         let period: TokenPeriod
@@ -11,8 +17,11 @@ final class UsageBoard {
     }
 
     var period = TokenPeriod.today
-    var expanded = false
-    var openTrees = Set<Worktree>()
+    var expanded = true
+    var detail: Detail? {
+        didSet { if oldValue != detail { selectedSessionID = nil } }
+    }
+    var selectedSessionID: String?
     private(set) var report: TokenReport?
     private(set) var error: String?
     @ObservationIgnored private var logs = TokenLogReader()
@@ -24,13 +33,13 @@ final class UsageBoard {
         report = nil
         error = nil
         if !keepingDisclosure {
-            expanded = false
-            openTrees = []
+            detail = nil
         }
     }
 
-    func toggle(_ tree: Worktree) {
-        if !openTrees.insert(tree).inserted { openTrees.remove(tree) }
+    func open(_ tree: Worktree, sessionID: String? = nil) {
+        detail = .worktree(tree)
+        selectedSessionID = sessionID
     }
 
     func observe(_ request: Request, model: ScopeModel) async {
@@ -39,8 +48,12 @@ final class UsageBoard {
         let ticket = revision
         report = nil
         error = nil
-        guard !request.trees.isEmpty, let reader = model.reader.makeActivityReader() else { return }
-        openTrees.formIntersection(request.trees)
+        guard !request.trees.isEmpty else { return }
+        if case let .worktree(tree) = detail, !request.trees.contains(tree) { detail = nil }
+        guard let reader = model.reader.makeActivityReader() else {
+            error = CodexReadError.unavailable.localizedDescription
+            return
+        }
         let options = request.context.options
         let bindings = request.context.bindings
         while !Task.isCancelled, ticket == revision, model.overviewVisible, model.browsing == request.context.tree {
@@ -57,6 +70,17 @@ final class UsageBoard {
                                                            exclusions: options.excludedNames, visits: visits)
                 guard latest == sources else { throw CodexReadError.transitioning }
                 guard !Task.isCancelled, ticket == revision else { return }
+                if let selectedSessionID {
+                    let group: TokenGroup?
+                    switch detail {
+                    case .project: group = result.project
+                    case .worktree(let tree): group = result.worktrees[tree]
+                    case .worktrees, nil: group = nil
+                    }
+                    if group?.sessions.contains(where: { $0.id == selectedSessionID }) != true {
+                        self.selectedSessionID = nil
+                    }
+                }
                 report = result
                 error = nil
             } catch is CancellationError { return }

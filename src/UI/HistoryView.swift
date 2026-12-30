@@ -126,11 +126,12 @@ struct ReadingSizeControl: View {
                 .frame(width: 26, height: 28).contentShape(Rectangle())
                 .foregroundStyle(next == nil ? Ink.subtle.opacity(0.52) : Ink.main)
         }.buttonStyle(.plain).disabled(next == nil).accessibilityLabel(label)
-            .help(label + " · 提交图与差异预览")
+            .help(label + " · 工作树、提交图与差异预览")
     }
 }
 
 struct HistoryView: View {
+    @Environment(\.workspaceSpacing) private var spacing
     let snapshot: GitSnapshot
     let git: GitClient
     let preferences: Preferences
@@ -177,18 +178,23 @@ struct HistoryView: View {
                 Button("当前 HEAD") { reader.refresh(allLocal: false) }
                 Button("全部本地分支") { reader.refresh(allLocal: true) }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    Image(systemName: reader.allLocal ? "arrow.triangle.branch" : "point.topleft.down.to.point.bottomright.curvepath")
+                        .foregroundStyle(Ink.accent)
                     Text(reader.allLocal ? "全部本地分支" : "当前 HEAD")
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                }.font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.main)
-                    .frame(height: 32)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }.font(.system(size: 17, weight: .bold)).foregroundStyle(Ink.main)
+                    .frame(height: 35).contentShape(Rectangle())
+            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help("选择图中包含的提交范围 · 刷新后更新分支")
             if reader.query.isEmpty {
-                Text("\(reader.rows.count) 条").foregroundStyle(Ink.muted).font(.system(size: 13.5)).fixedSize()
+                Text("\(reader.rows.count)").font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(Ink.accent).padding(.horizontal, 9).frame(height: 25)
+                    .background(Ink.selected, in: Capsule()).fixedSize()
+                    .help("已载入的提交数").accessibilityLabel("已载入 \(reader.rows.count) 条提交")
             }
             Spacer(minLength: 0)
-            ScopeSearch(placeholder: "搜索提交、分支或作者", query: $reader.query) { reader.step(1) }
+            ScopeSearch(placeholder: "搜索提交、分支或作者", query: $reader.query, prominent: true) { reader.step(1) }
                 .frame(maxWidth: 296)
             if !reader.query.isEmpty {
                 Text(reader.matches.isEmpty ? "无匹配" : "\(reader.position + 1)/\(reader.matches.count)")
@@ -199,7 +205,8 @@ struct HistoryView: View {
                 }.disabled(reader.matches.count < 2)
             }
             ReadingSizeControl(preferences: preferences)
-        }.padding(.horizontal, 14).frame(height: 44)
+                .padding(.horizontal, 3).frame(height: 35).workspaceSurface(radius: 9)
+        }.padding(.horizontal, 17).frame(height: spacing.toolbarHeight).background(Ink.canvas)
     }
 
     private func header(_ columns: HistoryColumns) -> some View {
@@ -212,8 +219,8 @@ struct HistoryView: View {
                 Text("提交时间").frame(width: columns.timeWidth, alignment: .trailing)
             }
             Color.clear.frame(width: 12)
-        }.font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-            .frame(height: 28).padding(.horizontal, 17).background(Ink.canvas)
+        }.font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+            .frame(height: 32).padding(.horizontal, 17).background(Ink.paper)
             .overlay(alignment: .bottom) { Hairline() }
     }
 
@@ -267,14 +274,14 @@ private struct CommitRow: View {
     private var stacked: Bool {
         columns.separateRefs && (head || !commit.refs.isEmpty)
     }
-    private var metaSize: CGFloat { size.meta - 1 }
+    private var metaSize: CGFloat { size.meta }
     private var rowHeight: CGFloat {
-        if columns.usesColumns { return 36 * size.title / 16 }
-        return size.line - 12 + (stacked ? size.meta + 8 : 0)
+        if columns.usesColumns { return 44 * size.title / 16 }
+        return size.line - 4 + (stacked ? size.meta + 8 : 0)
     }
 
     private var title: some View {
-        Text(subject).font(.system(size: size.title - 2, weight: head || selected ? .semibold : .regular))
+        Text(subject).font(.system(size: size.title, weight: head || selected ? .semibold : .regular))
             .foregroundStyle(Ink.main).lineLimit(1).truncationMode(.tail)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).help(subject)
     }
@@ -409,6 +416,7 @@ private struct ReferenceLabel: View {
 }
 
 private struct CommitInspector: View {
+    @Environment(\.workspaceSpacing) private var spacing
     let commit: Commit
     @Bindable var reader: HistoryReader
     let size: ReadingSize
@@ -428,7 +436,7 @@ private struct CommitInspector: View {
                 HashButton(commit: commit, pointSize: size.meta)
                 Spacer(minLength: 0)
                 IconButton("关闭提交详情", "xmark") { reader.select(nil) }.foregroundStyle(Ink.muted)
-            }.padding(.horizontal, 15).frame(height: side ? 44 : 34)
+            }.padding(.horizontal, 15).frame(height: side ? spacing.toolbarHeight : 34)
             Hairline()
             if side {
                 ScrollView {

@@ -142,6 +142,42 @@ final class PresentationTests: XCTestCase {
         XCTAssertFalse(simple.separateRefs || simple.shortDate)
     }
 
+    private func contrast(_ text: [CGFloat], _ background: [CGFloat]) -> CGFloat {
+        func luminance(_ rgb: [CGFloat]) -> CGFloat {
+            let linear = rgb.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        let a = luminance(text), b = luminance(background)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    @MainActor
+    func testWorktreeTextAndUsageChartsStayLegibleInBothThemes() throws {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            try XCTUnwrap(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
+                func check(_ fg: Color, _ bg: Color, minimum: CGFloat = 4.5) {
+                    func rgb(_ color: Color) -> [CGFloat] {
+                        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return [0, 0, 0] }
+                        return [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+                    }
+                    XCTAssertGreaterThanOrEqual(contrast(rgb(fg), rgb(bg)), minimum,
+                                                "\(appearance) \(rgb(fg)) on \(rgb(bg))")
+                }
+                for bg in [Ink.paper, Ink.canvas, Ink.highlight, Ink.sidebar, Ink.selected] {
+                    for text in [Ink.main, Ink.muted, Ink.accent] { check(text, bg) }
+                }
+                check(.white, Ink.action)
+                check(Ink.green, Ink.positive)
+                check(Ink.gold, Ink.warning)
+                check(Ink.red, Ink.danger)
+                check(Ink.green, Ink.highlight)
+                check(Ink.muted, Ink.edge)
+                for color in [Ink.chart, Ink.branch, Ink.violet] { check(color, Ink.paper, minimum: 3) }
+                check(Ink.chart, Ink.edge, minimum: 3)
+            }
+        }
+    }
+
     @MainActor
     func testHistoryContrastIncludesSearchHighlightsAndTintedRefBadges() throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
@@ -159,13 +195,8 @@ final class PresentationTests: XCTestCase {
             func overlay(_ fg: [CGFloat], _ bg: [CGFloat], alpha: CGFloat) -> [CGFloat] {
                 zip(fg, bg).map { $0 * alpha + $1 * (1 - alpha) }
             }
-            func luminance(_ rgb: [CGFloat]) -> CGFloat {
-                let linear = rgb.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-                return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-            }
             func check(_ text: [CGFloat], over background: [CGFloat]) {
-                let a = luminance(text), b = luminance(background)
-                XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5,
+                XCTAssertGreaterThanOrEqual(contrast(text, background), 4.5,
                                             "\(appearance) text \(text) on \(background)")
             }
             for bg in [paper, samples[1], samples[2], overlay(gold, paper, alpha: 0.13)] {
@@ -185,8 +216,41 @@ final class PresentationTests: XCTestCase {
             XCTAssertLessThan(smaller.meta, bigger.meta)
             XCTAssertLessThan(smaller.line, bigger.line)
             XCTAssertLessThan(smaller.code, bigger.code)
+            XCTAssertLessThan(smaller.treeTitle, bigger.treeTitle)
+            XCTAssertLessThan(smaller.treeText, bigger.treeText)
             XCTAssertGreaterThan(bigger.line, bigger.title + bigger.meta + 20)
         }
+    }
+
+    func testWorktreeLayoutKeepsWholeRowsAndAnAlignedStatusArea() {
+        let standard = WorktreeLayout(width: 800, height: 320, rows: 4, size: .normal)
+        let compact = WorktreeLayout(width: 685, height: 230, rows: 11, size: .largest)
+        XCTAssertFalse(standard.editorsBelow)
+        XCTAssertTrue(compact.editorsBelow)
+        XCTAssertEqual(standard.rowHeight * 4 + 8, 320)
+        XCTAssertLessThanOrEqual(compact.rowHeight * 3 + 8, 230)
+        XCTAssertGreaterThanOrEqual(compact.rowHeight, 73)
+        XCTAssertGreaterThan(compact.statusWidth, standard.statusWidth)
+        XCTAssertEqual(standard.statusWidth, WorktreeLayout(width: 1160, height: 420, rows: 2, size: .normal).statusWidth)
+        XCTAssertLessThanOrEqual(standard.editorWidth, 800 * 0.3)
+    }
+
+    func testWorktreeFiltersDoNotMistakeEditorEvidenceForGitChanges() {
+        let repo = Worktree(root: "/repo", gitDir: "/repo/.git", commonDir: "/repo/.git")
+        func status(_ file: FileChange?) -> WorktreeSummary {
+            WorktreeSummary(GitSnapshot(tree: repo, branch: "topic", head: nil, upstream: .none,
+                                        files: [file].compactMap { $0 }, stash: 0, commits: []))
+        }
+        let dirty = status(FileChange(rawPath: Data("notes".utf8), index: ".", working: "M"))
+        let conflict = status(FileChange(rawPath: Data("doc".utf8), index: "U", working: "U"))
+        XCTAssertTrue(TreeFilter.all.matches(editing: false, status: nil))
+        XCTAssertTrue(TreeFilter.editing.matches(editing: true, status: status(nil)))
+        XCTAssertFalse(TreeFilter.dirty.matches(editing: true, status: status(nil)))
+        XCTAssertFalse(TreeFilter.dirty.matches(editing: true, status: nil))
+        XCTAssertTrue(TreeFilter.dirty.matches(editing: false, status: dirty))
+        XCTAssertFalse(TreeFilter.conflicts.matches(editing: false, status: dirty))
+        XCTAssertTrue(TreeFilter.conflicts.matches(editing: false, status: conflict))
+        XCTAssertTrue(TreeFilter.dirty.matches(editing: false, status: conflict))
     }
 
     func testPatchPagingNeverCorruptsUnicode() {
@@ -278,6 +342,36 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(panel.history(for: current))
     }
 
+    func testUsageRankingShowsFiveLeadersAndFindsHiddenOrUnmeasuredSessions() {
+        let tree = Worktree(root: "/atlas", gitDir: "/atlas/.git", commonDir: "/atlas/.git")
+        let sessions = (0..<9).map { index in
+            let session = TokenSession(id: "task-\(index)", cwd: tree.root, tree: tree,
+                                       name: index < 2 ? "同名" : "会话 \(index)", archived: index == 0)
+            let total = Int64(index)
+            let data = TokenMeasurement(period: TokenCounts(input: total, total: total))
+            return SessionTokens(session: session, measurement: index == 8 ? nil : data)
+        }
+        let list = UsageRanking(sessions: sessions, search: "")
+        XCTAssertEqual(list.rows(expanded: false).map(\.id), ["task-7", "task-6", "task-5", "task-4", "task-3"])
+        XCTAssertEqual(list.rows(expanded: true).count, sessions.count)
+        XCTAssertEqual(list.peak, 7)
+        XCTAssertEqual(list.others.map(\.total), [0, nil])
+        XCTAssertNotEqual(list.entry("task-1")?.name, list.entry("task-0")?.name)
+        XCTAssertEqual(list.entry("task-0")?.archived, true)
+        XCTAssertEqual(UsageRanking(sessions: sessions, search: " TASK-1 ").ranked.map(\.id), ["task-1"])
+        XCTAssertEqual(UsageRanking(sessions: sessions, search: " 会话 8 ").others.map(\.id), ["task-8"])
+        XCTAssertTrue(UsageRanking(sessions: sessions, search: "unrelated").rows(expanded: true).isEmpty)
+    }
+
+    func testWorktreeRankingSearchUsesTheCheckoutDirectoryAndBranchName() {
+        let tree = Worktree(root: "/atlas/editor", gitDir: "/atlas/.git/worktrees/secret", commonDir: "/atlas/.git")
+        let row = UsageRanking.Entry(id: tree.id, name: "feature/视图", tree: tree, total: 12, archived: false)
+        for search in ["视图", "EDITOR"] {
+            XCTAssertEqual(UsageRanking(entries: [row], search: search, byTree: true).ranked.first?.tree, tree)
+        }
+        XCTAssertTrue(UsageRanking(entries: [row], search: "secret", byTree: true).ranked.isEmpty)
+    }
+
     func testCompactTokenUnitsAndRounding() {
         XCTAssertEqual(UsageText.value(100_364_722), "100.4M")
         XCTAssertEqual(UsageText.value(34_764_729, signed: true), "+34.8M")
@@ -333,6 +427,10 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(right.displayName, "Atlas · 29b0")
         XCTAssertEqual(left.relativeName(to: main.root), "…/1a4e/Atlas")
         XCTAssertEqual(right.relativeName(to: "/trees"), "29b0/Atlas")
+        let checkout = TreeListing(path: left.root, head: "0123456789", branch: nil, locked: true,
+                                   prunable: false, bare: false)
+        XCTAssertEqual(checkout.directory(for: left), "1a4e/Atlas")
+        XCTAssertEqual(checkout.title, "分离 HEAD · 01234567")
         XCTAssertEqual(main.relativeName(to: "/work/Atlas/src"), "Atlas")
     }
 

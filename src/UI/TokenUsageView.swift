@@ -28,6 +28,11 @@ enum UsageText {
         count.cacheRate.map { $0.formatted(.percent.precision(.fractionLength(0...1))) } ?? "—"
     }
 
+    static func periodTotal(_ data: TokenMeasurement) -> String {
+        let amount = exact(data.period.total)
+        return data.lifetime.total == data.period.total ? "时段与累计均为 " + amount : amount
+    }
+
     static func span(_ value: TokenMeasurement?) -> String {
         guard let start = value?.first, let end = value?.last else { return "没有用量记录" }
         var format = Date.FormatStyle().month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
@@ -55,197 +60,245 @@ enum UsageText {
     }
 }
 
+struct PeriodMenu: View {
+    @Bindable var usage: UsageBoard
+
+    var body: some View {
+        Menu {
+            Picker("统计时段", selection: $usage.period) {
+                ForEach(TokenPeriod.allCases, id: \.self) { period in Text(period.rawValue).tag(period) }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "calendar")
+                Text(usage.period.rawValue)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+            }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.main)
+                .padding(.horizontal, 11).frame(height: 32).workspaceSurface(fill: Ink.canvas, radius: 9)
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("统计时段").accessibilityValue(usage.period.rawValue).help("选择统计时段")
+    }
+}
+
 struct ProjectUsageBar: View {
     @Bindable var usage: UsageBoard
-    private var project: TokenGroup? { usage.report?.project }
+    let compact: Bool
+    let retry: () -> Void
+    @State private var showDetails = false
+    private var report: TokenReport? { usage.report }
+    private var data: TokenMeasurement? { report?.project.measurement }
+    private var warning: Bool {
+        report?.incompleteScan == true || data?.partial == true || data?.estimatedBaseline == true
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+            HStack(spacing: 10) {
                 Button { usage.expanded.toggle() } label: {
                     HStack(spacing: 9) {
+                        Image(systemName: "chart.bar.fill").font(.system(size: 17)).foregroundStyle(Ink.accent)
+                        Text("项目 Token").font(.system(size: 18, weight: .bold))
                         Image(systemName: usage.expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .bold)).frame(width: 10).foregroundStyle(Ink.muted)
-                        Text("项目 Token").fontWeight(.semibold)
-                        if let data = project?.measurement {
-                            Text("累计").font(Ink.caption).foregroundStyle(Ink.muted)
-                            Text(UsageText.value(data.lifetime.total)).fontWeight(.semibold).monospacedDigit()
-                            if usage.period != .all {
-                                Text(UsageText.value(data.period.total, signed: true))
-                                    .fontWeight(.semibold).monospacedDigit().foregroundStyle(Ink.green)
-                            }
-                        } else if let error = usage.error {
-                            Label("暂不可用", systemImage: "exclamationmark.circle").foregroundStyle(Ink.gold).help(error)
-                        } else if project != nil {
-                            Text("暂无记录").foregroundStyle(Ink.subtle)
-                        } else { ProgressView().controlSize(.mini) }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityValue((usage.expanded ? "已展开，" : "已收起，") + UsageText.detail(project?.measurement))
-                    .help(usage.error ?? (usage.expanded ? "收起项目用量" : "展开项目用量") +
-                          "\n" + UsageText.detail(project?.measurement))
-                Spacer(minLength: 4)
-                if let project {
-                    if usage.report?.incompleteScan == true || project.measurement?.partial == true ||
-                        project.measurement?.estimatedBaseline == true {
-                        Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.gold)
-                            .help("部分用量无法核实\n" + UsageText.detail(project.measurement))
-                            .accessibilityLabel("部分用量无法核实")
-                    }
-                    Text(UsageText.coverage(project)).foregroundStyle(Ink.muted).font(Ink.caption)
-                        .help("有记录的会话数 / 本机索引中的关联会话数")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(Ink.muted)
+                    }.frame(height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(usage.expanded ? "收起用量图" : "展开用量图")
+                    .accessibilityValue(usage.expanded ? "已展开" : "已收起")
+                if let report {
+                    Button { showDetails.toggle() } label: {
+                        Image(systemName: warning ? "exclamationmark.circle.fill" : "info.circle")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(warning ? Ink.gold : Ink.muted)
+                            .frame(width: 23, height: 30).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(warning ? "部分用量无法核实，查看详情" : "查看统计范围和用量明细")
+                        .help(UsageText.coverage(report.project) + " · 查看用量构成")
+                        .popover(isPresented: $showDetails) {
+                            UsageInfo(group: report.project, period: report.period, incomplete: report.incompleteScan)
+                        }
                 }
-                Picker("统计时段", selection: $usage.period) {
-                    ForEach(TokenPeriod.allCases, id: \.self) { period in Text(period.rawValue).tag(period) }
-                }.labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize()
-                    .help("按记录时间计算增量")
-            }.font(.system(size: 13)).lineLimit(1).frame(height: 40)
+                if !usage.expanded, let data {
+                    Text(UsageText.value(data.period.total)).font(.system(size: 19, weight: .bold)).monospacedDigit()
+                        .help(UsageText.periodTotal(data))
+                }
+                Spacer(minLength: 0)
+                PeriodMenu(usage: usage)
+                if report?.project.sessions.isEmpty == false {
+                    Button { usage.detail = .project } label: {
+                        HStack(spacing: 7) {
+                            Text("用量明细")
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                        }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
+                            .frame(height: 32).padding(.leading, 6).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("按会话查看并筛选工作树")
+                }
+            }.lineLimit(1)
             if usage.expanded {
-                if let data = project?.measurement {
-                    HStack(spacing: 20) {
-                        metric("缓存输入", data.period.cached)
-                        metric("非缓存输入", data.period.uncached)
-                        metric("输出", data.period.output, reasoning: data.period.reasoning)
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("输入缓存率").font(Ink.caption).foregroundStyle(Ink.muted)
-                                Spacer(minLength: 4)
-                                Text(UsageText.rate(data.period)).monospacedDigit().fontWeight(.semibold)
-                            }
-                            GeometryReader { size in
-                                Capsule().fill(Ink.edge)
-                                    .overlay(alignment: .leading) {
-                                        Capsule().fill(Ink.branch)
-                                            .frame(width: size.size.width * (data.period.cacheRate ?? 0))
-                                    }
-                            }.frame(height: 5).accessibilityHidden(true)
-                        }.frame(maxWidth: .infinity)
-                    }.padding(.top, 5).padding(.bottom, 12)
+                if let report, let data {
+                    HStack(spacing: compact ? 18 : 24) {
+                        amount(data)
+                        TokenHistogram(timeline: report.timeline, compact: compact)
+                        if data.period.input > 0 {
+                            Button { showDetails = true } label: {
+                                CacheRing(counts: data.period, side: compact ? 76 : 94)
+                            }.buttonStyle(.plain).help("输入缓存率 · 查看用量构成")
+                        }
+                    }.padding(.vertical, compact ? 0 : 3)
+                } else {
+                    HStack(spacing: 10) {
+                        if let error = usage.error {
+                            Label("用量暂不可用", systemImage: "exclamationmark.circle")
+                                .foregroundStyle(Ink.gold).help(error)
+                            Button("重试", action: retry).buttonStyle(.link)
+                        } else if report == nil {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取本机用量…")
+                        } else {
+                            Label("暂无本机用量记录", systemImage: "chart.bar.xaxis")
+                        }
+                    }.font(.system(size: 15)).foregroundStyle(Ink.muted)
+                        .frame(minHeight: report == nil && usage.error == nil ? (compact ? 76 : 100) : 32)
                 }
-                HStack(spacing: 8) {
-                    if project?.measurement != nil {
-                        Text("记录范围  " + UsageText.span(project?.measurement))
-                    } else {
-                        Text(usage.error == nil ? "没有可核对的本机记录" : "会话来源暂不可用")
+            }
+        }.padding(.horizontal, 20).padding(.vertical, compact ? 11 : 16)
+            .workspaceSurface()
+    }
+
+    private func amount(_ value: TokenMeasurement) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(UsageText.value(value.period.total))
+                .font(.system(size: compact ? 30 : 36, weight: .bold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.68)
+                .help(UsageText.periodTotal(value)).accessibilityLabel(UsageText.periodTotal(value))
+            if value.lifetime.total > value.period.total {
+                Text("累计 " + UsageText.value(value.lifetime.total))
+                    .font(.system(size: 14, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(Ink.muted).lineLimit(1).help(UsageText.exact(value.lifetime.total))
+            }
+        }.frame(width: compact ? 150 : 168, alignment: .leading)
+    }
+}
+
+struct CacheRing: View {
+    let counts: TokenCounts
+    let side: CGFloat
+
+    var body: some View {
+        let weight = side * 0.086
+        ZStack {
+            Circle().strokeBorder(Ink.edge, lineWidth: weight)
+            Circle().inset(by: weight / 2).trim(from: 0, to: CGFloat(counts.cacheRate ?? 0))
+                .stroke(Ink.branch, style: StrokeStyle(lineWidth: weight, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 2) {
+                Text(UsageText.rate(counts)).font(.system(size: side * 0.19, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text("缓存率").foregroundStyle(Ink.muted).font(.system(size: side < 90 ? 12 : 13, weight: .medium))
+            }
+        }.frame(width: side, height: side)
+            .accessibilityElement(children: .ignore).accessibilityLabel("输入缓存率 " + UsageText.rate(counts))
+    }
+}
+
+/// Hovering a bar replaces the time axis with the interval and its exact total.
+private struct TokenHistogram: View {
+    let timeline: TokenTimeline
+    let compact: Bool
+    @State private var hover: Int?
+    private var height: CGFloat { compact ? 54 : 70 }
+    private var selected: Int? {
+        guard let hover, timeline.values.indices.contains(hover) else { return nil }
+        return hover
+    }
+    private var multipleDates: Bool { !Calendar.current.isDate(timeline.start, inSameDayAs: timeline.end) }
+    private var datesOnly: Bool { timeline.end.timeIntervalSince(timeline.start) >= 172_800 }
+
+    var body: some View {
+        let peak = timeline.values.max() ?? 0
+        VStack(spacing: 6) {
+            GeometryReader { proxy in
+                let step = proxy.size.width / CGFloat(timeline.values.count)
+                let width = max(1, min(24, step * 0.68))
+                ZStack(alignment: .bottomLeading) {
+                    Canvas { context, bounds in
+                        for ratio in [0.0, 0.5, 1.0] {
+                            var path = Path()
+                            let y = (bounds.height - 1) * ratio
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: bounds.width, y: y))
+                            context.stroke(path, with: .color(Ink.edge),
+                                           style: StrokeStyle(lineWidth: 1, dash: ratio < 1 ? [3, 4] : []))
+                        }
+                    }.accessibilityHidden(true)
+                    ForEach(timeline.values.indices, id: \.self) { index in
+                        let value = timeline.values[index]
+                        let fraction = Double(value) / Double(max(peak, 1))
+                        let tone = index == selected ? Ink.accent : Ink.chart
+                        UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
+                            .fill(tone.gradient)
+                            .frame(width: width, height: value == 0 ? 0 : max(1, height * fraction))
+                            .frame(width: step, height: height, alignment: .bottom)
+                            .opacity(selected == nil || index == selected ? 1 : 0.45)
+                            .offset(x: step * CGFloat(index))
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(interval(index)).accessibilityValue(UsageText.exact(value))
                     }
-                    Spacer(minLength: 0)
-                    Text("Token 不等于额度或积分")
-                }.font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.bottom, 10)
+                }.frame(width: proxy.size.width, height: height, alignment: .bottomLeading)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let point):
+                            let next = min(timeline.values.count - 1, max(0, Int(point.x / max(1, step))))
+                            if hover != next { hover = next }
+                        case .ended: hover = nil
+                        }
+                    }
+                    .overlay(alignment: .center) {
+                        if peak == 0 && selected == nil {
+                            Text("这段时间没有新增用量").foregroundStyle(Ink.muted)
+                                .font(.system(size: 14)).padding(.horizontal, 7).background(Ink.paper)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }.frame(height: height)
+            HStack {
+                if let index = selected {
+                    Text(interval(index))
+                    Spacer(minLength: 4)
+                    Text(UsageText.exact(timeline.values[index])).fontWeight(.bold).foregroundStyle(Ink.accent)
+                        .layoutPriority(1)
+                } else {
+                    let first = label(timeline.start)
+                    let middle = label(timeline.boundary(timeline.values.count / 2))
+                    let last = label(timeline.end)
+                    Text(first)
+                    Spacer(minLength: 4)
+                    if timeline.values.count >= 4 && (!multipleDates || datesOnly) && middle != first && middle != last {
+                        Text(middle)
+                        Spacer(minLength: 4)
+                    }
+                    if last != first { Text(last) }
+                }
+            }.lineLimit(1).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.muted)
+        }.accessibilityElement(children: .contain).accessibilityLabel("分时 Token 用量")
+    }
+
+    private func interval(_ index: Int) -> String {
+        let start = timeline.boundary(index)
+        let end = timeline.boundary(index + 1)
+        let first = label(start, detailed: true)
+        if start == end { return first }
+        return first + " – " + label(end, detailed: true, timeOnly: Calendar.current.isDate(start, inSameDayAs: end))
+    }
+
+    private func label(_ date: Date, detailed: Bool = false, timeOnly: Bool = false) -> String {
+        var format = Date.FormatStyle()
+        if multipleDates && !timeOnly {
+            if !Calendar.current.isDate(timeline.start, equalTo: timeline.end, toGranularity: .year) {
+                format = format.year(.twoDigits)
             }
-        }.padding(.horizontal, 18).background(Ink.paper)
-    }
-
-    private func metric(_ label: String, _ count: Int64, reasoning: Int64? = nil) -> some View {
-        let exact = UsageText.exact(count, reasoning: reasoning)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(Ink.caption).foregroundStyle(Ink.muted)
-            Text(UsageText.value(count)).font(.system(size: 17, weight: .semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.74).textSelection(.enabled)
-                .accessibilityLabel(exact)
-        }.frame(maxWidth: .infinity, alignment: .leading).help(exact)
-    }
-}
-
-struct WorktreeUsageButton: View {
-    let tree: Worktree
-    let usage: UsageBoard
-
-    var body: some View {
-        if let group = usage.report?.worktrees[tree] {
-            let open = usage.openTrees.contains(tree)
-            let delta = group.measurement?.period.total
-            Button { usage.toggle(tree) } label: {
-                HStack(spacing: 6) {
-                    Text(UsageText.value(delta, signed: usage.period != .all))
-                        .foregroundStyle((delta ?? 0) > 0 ? Ink.accent : Ink.muted)
-                        .font(.system(size: 13, weight: .medium)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.78)
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.subtle)
-                }.frame(minHeight: 30).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("\(tree.displayName) 的 Token 用量")
-                .accessibilityValue((open ? "已展开，" : "已收起，") + UsageText.detail(group.measurement))
-                .help(UsageText.coverage(group) + "\n" + UsageText.detail(group.measurement))
-        } else { Text("—").foregroundStyle(Ink.subtle) }
-    }
-}
-
-/// Only expanded worktrees enumerate historical sessions. The status is based on a
-/// verified current turn, independently of the time range selected for token counts.
-struct WorktreeUsageDetail: View {
-    let group: TokenGroup
-    let activity: SessionActivity
-    let period: TokenPeriod
-    let width: CGFloat
-    private var numberWidth: CGFloat { min(114, (width - 270) / (period == .all ? 4 : 5)) }
-
-    var body: some View {
-        let duplicates = Set(Dictionary(grouping: group.sessions, by: \.session.name)
-            .filter { $1.count > 1 }.keys)
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text(UsageText.coverage(group)).frame(maxWidth: .infinity, alignment: .leading)
-                heading("累计")
-                if period != .all { heading("时段增量") }
-                heading("缓存输入")
-                heading("非缓存输入")
-                heading("输出")
-                Text("缓存率").frame(width: 64, alignment: .trailing)
-            }.font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted).frame(height: 30)
-            Hairline()
-            ForEach(group.sessions) { row in
-                HStack(spacing: 0) {
-                    HStack(spacing: 7) {
-                        stateIcon(row)
-                        VStack(alignment: .leading, spacing: 2) {
-                            let suffix = duplicates.contains(row.session.name) ? " · " + row.id.suffix(6) : ""
-                            Text(row.session.name.singleLine + suffix)
-                                .font(.system(size: 13, weight: .medium))
-                                .truncationMode(.middle).help(row.session.name.singleLine + suffix)
-                            Text(row.measurement?.last.map { $0.formatted(date: .numeric, time: .shortened) }
-                                 ?? "无记录").font(.system(size: 11.5)).foregroundStyle(Ink.subtle)
-                        }.lineLimit(1)
-                    }.padding(.trailing, 6).frame(maxWidth: .infinity, alignment: .leading)
-                    numbers(row.measurement)
-                }.frame(height: 43).help(UsageText.detail(row.measurement))
-                Hairline()
-            }
-            HStack(spacing: 0) {
-                Text("工作树合计").frame(maxWidth: .infinity, alignment: .leading)
-                numbers(group.measurement)
-            }.fontWeight(.semibold).frame(height: 34).help(UsageText.detail(group.measurement))
-        }.font(.system(size: 12.5)).monospacedDigit().padding(.horizontal, 18)
-            .padding(.bottom, 3).background(Ink.canvas)
-    }
-
-    private func heading(_ name: String) -> some View {
-        Text(name).frame(width: numberWidth, alignment: .trailing)
-    }
-
-    @ViewBuilder private func stateIcon(_ row: SessionTokens) -> some View {
-        let archived = row.session.archived
-        let active = !archived && activity.running.contains(row.id)
-        let label = archived ? "已归档" : active ? "正在运行" : "历史会话"
-        Image(systemName: archived ? "archivebox" : active ? "play.circle.fill" : "clock")
-            .font(.system(size: 12)).frame(width: 14)
-            .foregroundStyle(active ? Ink.green : Ink.subtle).help(label).accessibilityLabel(label)
-    }
-
-    @ViewBuilder private func numbers(_ data: TokenMeasurement?) -> some View {
-        number("累计", data?.lifetime.total)
-        if period != .all { number("时段增量", data?.period.total, delta: true) }
-        number("缓存输入", data?.period.cached)
-        number("非缓存输入", data?.period.uncached)
-        number("输出", data?.period.output, reasoning: data?.period.reasoning)
-        Text(data.map { UsageText.rate($0.period) } ?? "—").frame(width: 64, alignment: .trailing)
-    }
-
-    private func number(_ label: String, _ count: Int64?, delta: Bool = false, reasoning: Int64? = nil) -> some View {
-        let exact = UsageText.exact(count, signed: delta, reasoning: reasoning)
-        return Text(UsageText.value(count, signed: delta))
-            .foregroundStyle(delta && (count ?? 0) > 0 ? Ink.accent : count == nil ? Ink.subtle : Ink.main)
-            .lineLimit(1).minimumScaleFactor(0.72).padding(.leading, 10)
-            .frame(width: numberWidth, alignment: .trailing)
-            .accessibilityLabel(label).accessibilityValue(exact).help(label + " " + exact)
+            format = format.month(.twoDigits).day(.twoDigits)
+        }
+        if !datesOnly || detailed { format = format.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits) }
+        return date.formatted(format)
     }
 }

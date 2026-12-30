@@ -26,6 +26,8 @@ final class ActivityBoard {
 
     private(set) var listings: [TreeListing] = []
     private(set) var trees: [Worktree] = []
+    private var treesByRoot: [String: Worktree] = [:]
+    private var listingsByRoot: [String: TreeListing] = [:]
     let usage = UsageBoard()
     private(set) var activity = SessionActivity()
     var editors: [Worktree: [WorktreeEditor]] { activity.editors }
@@ -33,22 +35,37 @@ final class ActivityBoard {
     private(set) var inventoryError: String?
     private(set) var sessionError: String?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var lastRefresh = 0
 
     func clear(keepingDisclosure: Bool = false) {
         generation &+= 1
         usage.clear(keepingDisclosure: keepingDisclosure)
-        listings = []
-        trees = []
+        setInventory(listings: [], trees: [])
         activity = SessionActivity()
         inventoryError = nil
         sessionError = nil
         loading = false
     }
 
+    private func setInventory(listings: [TreeListing], trees: [Worktree]) {
+        if self.listings != listings {
+            listingsByRoot = Dictionary(listings.map { (WorkspaceScope.stablePath($0.path), $0) },
+                                        uniquingKeysWith: { first, _ in first })
+            self.listings = listings
+        }
+        if self.trees != trees {
+            treesByRoot = Dictionary(trees.map { ($0.root, $0) }, uniquingKeysWith: { first, _ in first })
+            activity = SessionActivity()
+            self.trees = trees
+        }
+    }
+
     func tree(for row: TreeListing) -> Worktree? {
         guard !row.bare, !row.prunable else { return nil }
-        return trees.first { $0.root == WorkspaceScope.stablePath(row.path) }
+        return treesByRoot[WorkspaceScope.stablePath(row.path)]
     }
+
+    func listing(for tree: Worktree) -> TreeListing? { listingsByRoot[tree.root] }
 
     func name(of editor: WorktreeEditor) -> String {
         let duplicate = editors.values.joined().contains { $0.name == editor.name && $0.id != editor.id }
@@ -70,18 +87,31 @@ final class ActivityBoard {
                 let current = await model.resolver.activityStamps(trees)
                 try Task.checkCancellation()
                 guard token == generation else { return }
-                if nextInventory <= now || current != stamps {
-                    if current != stamps { activity = SessionActivity() }
+                let changed = current != stamps
+                let refreshing = nextInventory <= now || changed
+                if refreshing {
+                    if changed { activity = SessionActivity() }
                     let inventory = try await model.resolver.repositoryInventory([request.tree], options: request.options)
                     try Task.checkCancellation()
                     let verified = inventory.trees.filter { !$0.isBare && model.library.allows($0) }
                     stamps = await model.resolver.activityStamps(verified)
                     try Task.checkCancellation()
                     guard token == generation else { return }
-                    if listings != inventory.listings { listings = inventory.listings }
-                    if trees != verified { activity = SessionActivity(); trees = verified }
+                    setInventory(listings: inventory.listings, trees: verified)
+                    if verified.isEmpty { usage.detail = nil }
                     inventoryError = nil
                     nextInventory = now + 30
+                }
+                // Status filters cover the whole repository, including offscreen or filtered rows.
+                // Closing the sidebar cancels its reads, so resume any missing sibling summaries.
+                let force = changed || request.revision != lastRefresh
+                lastRefresh = request.revision
+                for tree in trees where tree != request.tree && !model.focus.targets.contains(tree) &&
+                    !model.loading.contains(tree) {
+                    let missing = model.overviewStatus(tree) == nil && model.errors[tree] == nil
+                    if missing || force || (refreshing && !model.showingSidebar) {
+                        model.request(tree, priority: false, maxAge: force ? 0 : 30)
+                    }
                 }
                 let result: SessionActivity
                 do {
@@ -117,8 +147,7 @@ final class ActivityBoard {
                     sessionError = error.localizedDescription
                 } else {
                     nextInventory = 0
-                    listings = []
-                    trees = []
+                    setInventory(listings: [], trees: [])
                     inventoryError = error.localizedDescription
                 }
             }

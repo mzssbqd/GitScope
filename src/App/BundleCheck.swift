@@ -103,11 +103,21 @@ final class BundleCheck {
                 case "usage-hour": app.browser.board.usage.period = .hour
                 case "usage-all": app.browser.board.usage.period = .all
                 case "usage-day": app.browser.board.usage.period = .today
+                case "usage-project": app.browser.board.usage.detail = .project
+                case "usage-trees": app.browser.board.usage.detail = .worktrees
+                case "usage-session":
+                    let usage = app.browser.board.usage
+                    guard let group = usage.report?.project,
+                          let row = UsageRanking(sessions: group.sessions, search: "").ranked.first else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    usage.open(row.tree, sessionID: row.id)
+                case "usage-back": app.browser.board.usage.detail = nil
                 case "usage-first":
                     guard let first = app.browser.board.trees.first(where: { !$0.isLinked }) else {
                         throw CocoaError(.coderInvalidValue)
                     }
-                    app.browser.board.usage.toggle(first)
+                    app.browser.board.usage.open(first)
                 case "related": app.openOverview(model.focus.targets.first, page: .worktrees)
                 case "settings": model.settingsPage = 0; app.openSettings()
                 case "press-menu", "press-dock":
@@ -141,6 +151,8 @@ final class BundleCheck {
                 case "dark": model.preferences.theme = .dark
                 case "light": model.preferences.theme = .light
                 case "system": model.preferences.theme = .system
+                case "minimum": app.overviewWindow?.setContentSize(NSSize(width: 760, height: 545))
+                case "split": app.overviewWindow?.setContentSize(NSSize(width: 952, height: 545))
                 case "small": app.overviewWindow?.setContentSize(NSSize(width: 780, height: 545))
                 case "wide": app.overviewWindow?.setContentSize(NSSize(width: 1100, height: 700))
                 case "ultrawide": app.overviewWindow?.setContentSize(NSSize(width: 1440, height: 850))
@@ -343,11 +355,17 @@ final class BundleCheck {
                             board.tree(for: row).flatMap { report.worktrees[$0]?.measurement?.period.total } ?? -1
                         }
                         output["usageExpanded"] = board.usage.expanded
-                        output["usageOpen"] = board.usage.openTrees.count
+                        output["usageOpen"] = board.usage.detail == nil ? 0 : 1
+                        output["usageSelected"] = board.usage.selectedSessionID != nil
+                        output["usageByTree"] = board.usage.detail == .worktrees
+                        output["timelineTotal"] = report.timeline.values.reduce(0, +)
                     }
                     output["activityBusy"] = board.loading
                     output["activityError"] = board.inventoryError != nil || board.sessionError != nil
                     output["worktreeBranches"] = board.listings.map { $0.branch ?? "HEAD" }
+                    output["worktreeFileCounts"] = board.listings.map { row in
+                        board.tree(for: row).flatMap(model.overviewStatus)?.fileCount ?? -1
+                    }
                     output["worktreeEditors"] = board.listings.map { row in
                         board.tree(for: row).flatMap { board.editors[$0]?.map(\.name) } ?? []
                     }

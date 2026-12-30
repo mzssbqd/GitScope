@@ -18,7 +18,16 @@ final class BrowserState {
     }
     var search = ""
     var filter: RepositoryFilter = .all
-    var collapsedRepositories = Set<String>()
+    private var expandedRepositories: [String: Bool] = [:]
+    func expanded(_ id: String, browsing: Worktree?) -> Bool {
+        if !search.isEmpty || filter != .all { return true }
+        return expandedRepositories[id] ?? (browsing == nil || id == browsing?.repositoryID)
+    }
+
+    func toggle(_ id: String, browsing: Worktree?) {
+        expandedRepositories[id] = !expanded(id, browsing: browsing)
+    }
+
     var fileQuery = ""
     var rawPatch = false
     var cachedPatch = false
@@ -94,7 +103,7 @@ struct OverviewView: View {
                 HStack(spacing: 0) {
                     if model.showingSidebar {
                         ProjectSidebar(model: model, browser: browser, actions: actions, dismissOnPick: narrow)
-                            .frame(width: narrow ? nil : min(max(proxy.size.width * 0.214, 222), 292))
+                            .frame(width: narrow ? nil : min(max(proxy.size.width * 0.228, 234), 306))
                             .background(Ink.sidebar)
                         if !narrow { Hairline(vertical: true) }
                     }
@@ -102,6 +111,7 @@ struct OverviewView: View {
                         workspace
                     }
                 }
+                .environment(\.workspaceSpacing, WorkspaceSpacing(compact: proxy.size.height < 628))
                 .background(Ink.paper)
                 Hairline()
                 sessionStrip
@@ -117,7 +127,9 @@ struct OverviewView: View {
         .onExitCommand {
             if browser.page == .history && browser.history.selected != nil { browser.history.select(nil) }
             else if browser.page == .changes && browser.compactDetail { browser.compactDetail = false }
-            else if model.showingSidebar { model.showingSidebar = false }
+            else if browser.page == .worktrees && browser.board.usage.detail != nil {
+                browser.board.usage.detail = nil
+            } else if model.showingSidebar { model.showingSidebar = false }
             else { NSApp.keyWindow?.performClose(nil) }
         }
         .sheet(isPresented: $browser.sessionPanel) {
@@ -127,7 +139,9 @@ struct OverviewView: View {
 
     private func toolbar(width: CGFloat, narrow: Bool) -> some View {
         let compact = width < 920
-        return HStack(spacing: 12) {
+        let tabWidth: CGFloat = compact ? 83 : 106
+        let side = (width - 3 * tabWidth - 12) / 2
+        return ZStack {
             Button { model.showingSidebar.toggle() } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "sidebar.left")
@@ -135,11 +149,11 @@ struct OverviewView: View {
                         .foregroundStyle(model.showingSidebar ? Ink.accent : Ink.muted)
                     if let tree = model.browsing {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(tree.displayName).font(.system(size: 15, weight: .semibold))
+                            Text(tree.displayName).font(.system(size: 17, weight: .bold))
                             HStack(spacing: 4) {
                                 Image(systemName: tree.isBare ? "archivebox" : "arrow.triangle.branch")
                                 Text(model.snapshots[tree]?.branchLabel ?? tree.kind)
-                            }.font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                            }.font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.muted)
                         }.lineLimit(1).truncationMode(.middle)
                     } else {
                         Text("GitScope").font(.system(size: 17, weight: .bold, design: .rounded))
@@ -156,6 +170,8 @@ struct OverviewView: View {
                     Button("复制完整路径") { SystemAction.copy(tree.root) }
                 }
             }
+            .frame(width: side - 100)
+            .padding(.leading, 84).frame(maxWidth: .infinity, alignment: .leading)
             if let tree = model.browsing {
                 HStack(spacing: 2) {
                     ForEach(DetailPage.allCases, id: \.self) { page in
@@ -163,28 +179,29 @@ struct OverviewView: View {
                         let count = page == .changes ? model.overviewStatus(tree)?.fileCount ?? 0 : 0
                         Button {
                             if narrow { model.showingSidebar = false }
+                            if page == .worktrees { browser.board.usage.detail = nil }
                             browser.page = page
                             browser.compactDetail = false
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: page.icon).font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(current ? Ink.accent : Ink.muted)
+                                Image(systemName: page.icon).font(.system(size: 15, weight: .medium))
                                 Text(page.rawValue)
                                 if !compact && count > 0 {
-                                    Metric(value: count, tone: (model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
+                                    Text(count > 999 ? "999+" : String(count))
+                                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(current ? .white : (model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
+                                        .padding(.horizontal, 5).frame(minWidth: 19, minHeight: 19)
+                                        .background(current ? Color.white.opacity(0.18) : Ink.selected, in: Capsule())
                                 }
                             }
-                            .font(.system(size: 13, weight: current ? .semibold : .medium))
-                            .foregroundStyle(current ? Ink.accent : Ink.muted)
-                            .padding(.horizontal, compact ? 10 : 15).frame(height: 52)
-                            .overlay(alignment: .bottom) {
-                                if current {
-                                    Rectangle().fill(Ink.accent).frame(height: 2)
-                                }
-                            }.contentShape(Rectangle())
+                            .font(.system(size: 14, weight: current ? .bold : .medium)).lineLimit(1)
+                            .foregroundStyle(current ? .white : Ink.muted)
+                            .frame(width: tabWidth, height: 34)
+                            .background(current ? Ink.action : .clear, in: RoundedRectangle(cornerRadius: 9))
+                            .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
                     }
-                }.fixedSize()
+                }.padding(4).background(Ink.inset, in: RoundedRectangle(cornerRadius: 12))
             }
             HStack(spacing: 4) {
                 if let tree = model.browsing {
@@ -200,8 +217,9 @@ struct OverviewView: View {
                     model.refreshOverview(force: true)
                 }.keyboardShortcut("r")
                 IconButton("设置 ⌘,", "gearshape", action: actions.settings).keyboardShortcut(",")
-            }.foregroundStyle(Ink.muted).frame(maxWidth: .infinity, alignment: .trailing)
-        }.padding(.leading, 86).padding(.trailing, 12).frame(height: 52).background(Ink.paper)
+            }.foregroundStyle(Ink.muted).padding(.trailing, 16)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }.frame(height: 62).background(Ink.paper)
     }
 
     private var workspace: some View {
@@ -241,7 +259,7 @@ struct OverviewView: View {
                         Text(detail.singleLine).lineLimit(1).truncationMode(.middle)
                     }
                     Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
-                }.frame(height: 28).contentShape(Rectangle())
+                }.frame(height: 34).contentShape(Rectangle())
             }.buttonStyle(.plain).help("核对会话、选择仓库或切换工作树")
             if let tree = model.focus.targets.first, browser.inspectingManually(model) {
                 Button(tree == model.browsing ? "继续跟随" : "查看跟随目标") { browser.follow(tree, model: model) }
@@ -257,7 +275,8 @@ struct OverviewView: View {
                 }
                 RelativeRead(date: snapshot.readAt).fixedSize()
             }
-        }.font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 14).frame(height: 28).background(Ink.canvas)
+        }.font(.system(size: 13)).foregroundStyle(Ink.muted)
+            .padding(.horizontal, 17).frame(height: 34).background(Ink.paper)
     }
 
     @ViewBuilder private var welcome: some View {
@@ -331,7 +350,7 @@ extension DetailPage {
         switch self {
         case .changes: "doc.text"
         case .history: "point.topleft.down.to.point.bottomright.curvepath"
-        case .worktrees: "arrow.triangle.branch"
+        case .worktrees: "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -341,45 +360,48 @@ struct ProjectSidebar: View {
     @Bindable var browser: BrowserState
     let actions: WindowActions
     let dismissOnPick: Bool
+    @Environment(\.workspaceSpacing) private var spacing
     @State private var removing: ProjectGroup?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                ScopeSearch(placeholder: "搜索仓库或分支", query: $browser.search)
+                ScopeSearch(placeholder: "搜索仓库或分支", query: $browser.search, prominent: true)
                 if model.scanning { ProgressView().controlSize(.small).frame(width: 30) }
                 else {
                     IconButton("添加项目 ⌘O", "plus", action: actions.selectFolder)
                         .keyboardShortcut("o").foregroundStyle(Ink.accent)
+                        .frame(width: 35, height: 35).workspaceSurface(radius: 9)
                 }
-            }.padding(.leading, 11).padding(.trailing, 7).frame(height: 44)
-            Picker("筛选仓库", selection: $browser.filter) {
-                ForEach(RepositoryFilter.allCases, id: \.self) { option in
-                    Text(option.rawValue).tag(option)
-                }
-            }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
-                .padding(.horizontal, 11).padding(.bottom, 7)
+            }.padding(.horizontal, 13).padding(.top, spacing.inset)
+            ScopeSegments(label: "筛选仓库", selection: $browser.filter)
+                .padding(.horizontal, 13).padding(.vertical, spacing.gap)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     let groups = model.groups
                     let visible = groups.compactMap(filtered)
                     ForEach(visible) { group in
-                        let collapsed = browser.collapsedRepositories.contains(group.id)
-                            && browser.search.isEmpty && browser.filter == .all
+                        let selected = group.id == model.browsing?.repositoryID
+                        let collapsed = !browser.expanded(group.id, browsing: model.browsing)
                         HStack(spacing: 6) {
                             Button {
-                                if collapsed { browser.collapsedRepositories.remove(group.id) }
-                                else { browser.collapsedRepositories.insert(group.id) }
+                                browser.toggle(group.id, browsing: model.browsing)
                             } label: {
                                 HStack(spacing: 7) {
                                     Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                                         .font(.system(size: 11, weight: .semibold)).frame(width: 12)
                                     Image(systemName: "folder.fill")
-                                        .foregroundStyle(Ink.subtle).font(.system(size: 13))
-                                    Text(group.name.singleLine).font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(selected ? Ink.accent : Ink.muted).font(.system(size: 15))
+                                    Text(group.name.singleLine).font(.system(size: 15, weight: .bold))
                                         .lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.main)
-                                    Text("\(group.trees.count)").font(.system(size: 11.5)).monospacedDigit()
                                     Spacer(minLength: 0)
+                                    if collapsed {
+                                        if group.trees.contains(where: { (model.overviewStatus($0)?.conflicts ?? 0) > 0 }) {
+                                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.red)
+                                                .accessibilityLabel("有冲突")
+                                        }
+                                        Text("\(group.trees.count)").font(.system(size: 13)).monospacedDigit()
+                                    }
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain).help(group.directory)
                             .accessibilityLabel(group.name + "，\(group.trees.count) 棵工作树")
@@ -390,7 +412,7 @@ struct ProjectSidebar: View {
                                     .help("工作树列表未更新 · " + warning)
                             }
                             if !group.projects.isEmpty { options(group.projects) }
-                        }.foregroundStyle(Ink.muted).padding(.horizontal, 7).frame(height: 29).padding(.top, 6)
+                        }.foregroundStyle(Ink.muted).padding(.horizontal, 7).frame(height: 33).padding(.top, 6)
                         if !collapsed {
                             ForEach(group.trees) { tree in
                                 SidebarTree(model: model, browser: browser, tree: tree,
@@ -408,7 +430,7 @@ struct ProjectSidebar: View {
                             }
                         }.frame(maxWidth: .infinity).padding(.top, 40).foregroundStyle(Ink.muted)
                     }
-                }.padding(.horizontal, 7).padding(.bottom, 15)
+                }.padding(.horizontal, 9).padding(.bottom, 15)
             }
         }
         .alert(item: $removing) { group in
@@ -488,19 +510,20 @@ private struct SidebarTree: View {
         let focused = model.focus.targets.contains(tree)
         let tone = selected ? Ink.accent : Ink.muted
         let branch = summary?.branchLabel ?? (model.errors[tree] != nil ? "读取失败" : label)
-        let needsDirectory = tree.isLinked && (summary?.branchLabel.hasPrefix("分离 HEAD") == true ||
-            tree.name == repositoryName)
+        let detached = summary?.branchLabel.hasPrefix("分离 HEAD · ") == true
+        let needsDirectory = tree.isLinked && (detached || tree.name == repositoryName)
         return Button { select(browser.page) } label: {
             HStack(spacing: 7) {
                 Image(systemName: tree.isBare ? "archivebox" : tree.isLinked ? "arrow.triangle.branch" : "house")
                     .font(.system(size: 12.5, weight: .medium))
                     .frame(width: 16).foregroundStyle(tone)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(branch).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    Text(detached ? "分离 · " + branch.suffix(8) : branch)
+                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Ink.accent : Ink.main)
                         .lineLimit(1).truncationMode(.middle)
                     if needsDirectory && summary != nil {
-                        Text(label).font(.system(size: 11.5)).foregroundStyle(Ink.subtle)
+                        Text(label).font(.system(size: 12.5)).foregroundStyle(Ink.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -521,9 +544,12 @@ private struct SidebarTree: View {
                             .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.red)
                     } else { Metric(value: summary.fileCount, tone: Ink.accent) }
                 } else if model.loading.contains(tree) && summary == nil { ProgressView().controlSize(.mini) }
-            }.padding(.leading, 19).padding(.trailing, 8).frame(height: needsDirectory ? 43 : 32)
+            }.padding(.leading, 22).padding(.trailing, 9).frame(height: needsDirectory ? 48 : 36)
                 .background(selected ? Ink.selected : hovered ? Ink.paper.opacity(0.8) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(alignment: .leading) {
+                    if selected { Capsule().fill(Ink.action).frame(width: 3.5, height: 21).padding(.leading, 5) }
+                }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
         .help(branch + "\n" + tree.root + "\n" + (model.errors[tree] ?? summary?.headline ?? tree.kind))
@@ -540,6 +566,7 @@ private struct SidebarTree: View {
         }
     }
     private func select(_ page: DetailPage) {
+        if page == .worktrees { browser.board.usage.detail = nil }
         browser.select(tree, model: model, page: page)
         if dismissOnPick { model.showingSidebar = false }
     }

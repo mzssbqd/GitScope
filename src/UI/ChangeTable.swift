@@ -8,6 +8,7 @@ struct ChangeTable: NSViewRepresentable {
     let term: String
     let selection: Data?
     let compact: Bool
+    let size: ReadingSize
     let choose: (FileChange) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -21,7 +22,7 @@ struct ChangeTable: NSViewRepresentable {
         table.style = .fullWidth
         table.backgroundColor = .clear
         scroll.drawsBackground = false
-        table.rowHeight = 44
+        table.rowHeight = size.line - 12
         table.intercellSpacing = NSSize(width: 0, height: 1)
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = false
@@ -45,9 +46,13 @@ struct ChangeTable: NSViewRepresentable {
         delegate.updating = true
         defer { delegate.updating = false }
         delegate.choose = choose
-        let changed = delegate.date != date || delegate.term != term
+        let changed = delegate.date != date || delegate.term != term || delegate.size != size
         let pathChanged = delegate.selection != selection
         if changed {
+            if delegate.size != size {
+                delegate.size = size
+                table.rowHeight = size.line - 12
+            }
             delegate.date = date
             delegate.term = term
             delegate.files = files
@@ -70,6 +75,7 @@ struct ChangeTable: NSViewRepresentable {
         var files: [FileChange] = []
         var date: Date?
         var term = ""
+        var size = ReadingSize.normal
         var selection: Data?
         var choose: ((FileChange) -> Void)?
         var updating = false
@@ -87,7 +93,7 @@ struct ChangeTable: NSViewRepresentable {
             let id = NSUserInterfaceItemIdentifier("FileChangeCell")
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ChangeCell ?? ChangeCell(frame: .zero)
             cell.identifier = id
-            cell.show(files[row])
+            cell.show(files[row], size: size)
             return cell
         }
 
@@ -119,11 +125,8 @@ private final class ChangeCell: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         title.lineBreakMode = .byTruncatingMiddle
-        title.font = .systemFont(ofSize: 13, weight: .medium)
         title.textColor = NSColor(Ink.main)
         subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.font = .systemFont(ofSize: 11.5, weight: .regular)
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
         addSubview(icon)
         addSubview(title)
         addSubview(subtitle)
@@ -136,15 +139,21 @@ private final class ChangeCell: NSTableCellView {
     override func layout() {
         super.layout()
         let width = max(0, bounds.width - 49)
-        title.frame = CGRect(x: 36, y: 4, width: width, height: 18)
-        subtitle.frame = CGRect(x: 36, y: 22, width: width, height: 17)
-        icon.frame = CGRect(x: 12, y: 12, width: 19, height: 20)
+        let nameHeight = ceil(title.intrinsicContentSize.height)
+        let statusHeight = ceil(subtitle.intrinsicContentSize.height)
+        let top = floor((bounds.height - nameHeight - statusHeight - 2) / 2)
+        title.frame = CGRect(x: 36, y: top, width: width, height: nameHeight)
+        subtitle.frame = CGRect(x: 36, y: top + nameHeight + 2, width: width, height: statusHeight)
+        icon.frame = CGRect(x: 12, y: floor(bounds.midY - 10), width: 19, height: 20)
     }
 
     override var isFlipped: Bool { true }
 
-    func show(_ file: FileChange) {
+    func show(_ file: FileChange, size: ReadingSize) {
         let path = file.displayPath
+        title.font = .systemFont(ofSize: size.title - 1, weight: .medium)
+        subtitle.font = .systemFont(ofSize: size.meta, weight: .regular)
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size.meta + 1, weight: .medium)
         title.stringValue = path
         subtitle.stringValue = (file.submodule == nil ? "" : "子模块 · ") + file.description
         let status = file.status

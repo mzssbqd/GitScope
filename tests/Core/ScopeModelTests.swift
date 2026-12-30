@@ -302,6 +302,64 @@ final class ScopeModelTests: XCTestCase {
         XCTAssertEqual(browser.page, .history)
     }
 
+    func testSidebarExpandsTheCurrentRepositoryAndPreservesDisclosureAfterFiltering() throws {
+        let (model, _, _, _, a, b) = try fixture()
+        defer { model.stop() }
+        let browser = BrowserState()
+        XCTAssertTrue(browser.expanded(a.repositoryID, browsing: a))
+        XCTAssertFalse(browser.expanded(b.repositoryID, browsing: a))
+        browser.toggle(a.repositoryID, browsing: a)
+        browser.toggle(b.repositoryID, browsing: a)
+        XCTAssertFalse(browser.expanded(a.repositoryID, browsing: a))
+        XCTAssertTrue(browser.expanded(b.repositoryID, browsing: a))
+        browser.search = "topic"
+        XCTAssertTrue(browser.expanded(a.repositoryID, browsing: a))
+        browser.search = ""
+        browser.filter = .conflicts
+        XCTAssertTrue(browser.expanded(a.repositoryID, browsing: a))
+        browser.filter = .all
+        XCTAssertFalse(browser.expanded(a.repositoryID, browsing: a))
+    }
+
+    func testUsageDrillDownClearsTheSelectedSessionAtScopeBoundaries() throws {
+        let (model, _, _, _, a, b) = try fixture()
+        defer { model.stop() }
+        let browser = BrowserState()
+        browser.page = .worktrees
+        let usage = browser.board.usage
+        XCTAssertTrue(usage.expanded)
+        usage.open(a, sessionID: "first")
+        usage.clear(keepingDisclosure: true)
+        XCTAssertEqual(usage.detail, .worktree(a))
+        XCTAssertEqual(usage.selectedSessionID, "first")
+        usage.detail = .worktrees
+        XCTAssertNil(usage.selectedSessionID)
+        usage.open(a, sessionID: "first")
+        usage.open(a)
+        XCTAssertNil(usage.selectedSessionID)
+        usage.open(a, sessionID: "first")
+        browser.select(b, model: model, page: .worktrees)
+        XCTAssertNil(usage.detail)
+        XCTAssertNil(usage.selectedSessionID)
+        usage.open(b, sessionID: "other")
+        browser.page = .history
+        XCTAssertNil(usage.detail)
+        XCTAssertNil(usage.selectedSessionID)
+    }
+
+    func testMissingUsageReaderEndsLoadingWithARetryableError() async throws {
+        let (model, _, _, _, a, _) = try fixture()
+        defer { model.stop() }
+        let usage = UsageBoard()
+        let snapshot = GitSnapshot(tree: a, branch: "main", head: nil, upstream: .none, files: [], stash: 0, commits: [])
+        let context = ActivityBoard.Request(snapshot: snapshot, model: model)
+        await usage.observe(.init(trees: [a], period: .today, context: context), model: model)
+        XCTAssertNil(usage.report)
+        XCTAssertNotNil(usage.error)
+        usage.clear()
+        XCTAssertNil(usage.error)
+    }
+
     func testBrowserDoesNotGuessAmbiguousSessionOrOverrideUserInspection() throws {
         let (model, _, _, _, a, b) = try fixture()
         defer { model.stop() }

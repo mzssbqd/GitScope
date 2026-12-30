@@ -18,16 +18,23 @@ extension NSColor {
 }
 
 enum Ink {
-    static let paper = Color(nsColor: .scope(0xffffff, 0x202226))
-    static let canvas = Color(nsColor: .scope(0xf7f8fa, 0x1b1d20))
-    static let sidebar = Color(nsColor: .scope(0xeff1f5, 0x191b1f))
+    static let paper = Color(nsColor: .scope(0xffffff, 0x232731))
+    static let canvas = Color(nsColor: .scope(0xf5f7fb, 0x171a20))
+    static let sidebar = Color(nsColor: .scope(0xedf1f7, 0x1b1f27))
     static let inset = Color(nsColor: .scope(0xe9ecf1, 0x2b2e34))
-    static let edge = Color(nsColor: .scope(0xdce0e6, 0x3c4046))
-    static let main = Color(nsColor: .scope(0x192230, 0xf2f4f7))
-    static let muted = Color(nsColor: .scope(0x505d70, 0xb9c2cf))
-    static let subtle = Color(nsColor: .scope(0x626e80, 0xa8b1bf))
+    static let edge = Color(nsColor: .scope(0xd7dfec, 0x3d4655))
+    static let main = Color(nsColor: .scope(0x131e32, 0xf6f8ff))
+    static let muted = Color(nsColor: .scope(0x46566d, 0xc2ccdc))
+    static let subtle = Color(nsColor: .scope(0x55657c, 0xaebad0))
     static let accent = Color(nsColor: .scope(0x174ead, 0x9dc4ff))
-    static let selected = Color(nsColor: .scope(0xdfeafe, 0x263853))
+    static let selected = Color(nsColor: .scope(0xdbe8ff, 0x263b5a))
+    static let action = Color(nsColor: .scope(0x2456d3, 0x305ecf))
+    static let highlight = Color(nsColor: .scope(0xebf2ff, 0x223551))
+    static let highlightEdge = Color(nsColor: .scope(0xb3ccff, 0x476eaa))
+    static let chart = Color(nsColor: .scope(0x3566df, 0x86affe))
+    static let positive = Color(nsColor: .scope(0xe2f5ed, 0x173e35))
+    static let warning = Color(nsColor: .scope(0xffefd5, 0x493522))
+    static let danger = Color(nsColor: .scope(0xffe7eb, 0x4b2835))
     static let green = Color(nsColor: .scope(0x066345, 0x67dfb3))
     static let gold = Color(nsColor: .scope(0x844800, 0xffc16d))
     static let red = Color(nsColor: .scope(0xb42041, 0xff8a9e))
@@ -89,6 +96,7 @@ struct RepositoryIcon: View {
 struct ScopeSearch: View {
     let placeholder: String
     @Binding var query: String
+    var prominent = false
     var submit: () -> Void = {}
     @FocusState private var focused: Bool
     var body: some View {
@@ -100,10 +108,11 @@ struct ScopeSearch: View {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted) }
                     .buttonStyle(.plain).help("清空搜索")
             }
-        }.font(.system(size: 13)).padding(.horizontal, 9).frame(height: 28)
-            .background(Ink.inset.opacity(0.8), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? Ink.accent : Ink.edge.opacity(0.6),
-                                                                 lineWidth: focused ? 1.5 : 0.6))
+        }.font(.system(size: prominent ? 14 : 13)).padding(.horizontal, prominent ? 11 : 9)
+            .frame(height: prominent ? 35 : 28)
+            .background(prominent ? Ink.paper : Ink.inset.opacity(0.8), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(focused ? Ink.accent : Ink.edge,
+                                                                   lineWidth: focused ? 1.5 : 1))
     }
 }
 
@@ -180,5 +189,52 @@ struct HoverRowStyle: ButtonStyle {
                              in: RoundedRectangle(cornerRadius: 8))
                 .onHover { hovered = $0 }
         }
+    }
+}
+
+extension ReadingSize {
+    var treeTitle: CGFloat { title + 2 }
+    var treeText: CGFloat { meta + 0.5 }
+}
+
+/// The sidebar and the three inspectors share one search-field baseline.
+struct WorkspaceSpacing {
+    let compact: Bool
+    var inset: CGFloat { compact ? 12 : 19 }
+    var gap: CGFloat { compact ? 10 : 16 }
+    var toolbarHeight: CGFloat { 35 + 2 * inset }
+}
+
+extension EnvironmentValues {
+    @Entry var workspaceSpacing = WorkspaceSpacing(compact: false)
+}
+
+extension View {
+    func workspaceSurface(fill: Color = Ink.paper, stroke: Color = Ink.edge, radius: CGFloat = 15) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(fill, in: shape)
+            .overlay(shape.strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+/// The visible selection, keyboard focus and hit areas use the same equal-width segments.
+struct ScopeSegments<Option: RawRepresentable & Hashable & CaseIterable>: View where Option.RawValue == String {
+    let label: String
+    @Binding var selection: Option
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(Option.allCases), id: \.self) { option in
+                let active = selection == option
+                Button { selection = option } label: {
+                    Text(option.rawValue).font(.system(size: 13.5, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Ink.main : Ink.muted)
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(active ? Ink.paper : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }.padding(3).background(Ink.edge.opacity(0.76), in: RoundedRectangle(cornerRadius: 10))
+            .accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 }
