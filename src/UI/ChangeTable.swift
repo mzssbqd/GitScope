@@ -7,7 +7,6 @@ struct ChangeTable: NSViewRepresentable {
     let date: Date
     let term: String
     let selection: Data?
-    let compact: Bool
     let size: ReadingSize
     let choose: (FileChange) -> Void
 
@@ -58,9 +57,7 @@ struct ChangeTable: NSViewRepresentable {
             delegate.files = files
             table.reloadData()
         }
-        if compact {
-            if table.selectedRow != -1 { table.deselectAll(nil) }
-        } else if changed || pathChanged || table.selectedRow < 0 {
+        if changed || pathChanged || table.selectedRow < 0 {
             let row = selection.flatMap { key in delegate.files.firstIndex { $0.id == key } } ?? 0
             if delegate.files.indices.contains(row) {
                 table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -108,12 +105,10 @@ struct ChangeTable: NSViewRepresentable {
 private final class ChangeRow: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override func drawSelection(in dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 5, dy: 0)
-        NSColor(Ink.selected).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
-        NSColor(Ink.indigo).setFill()
-        let bar = NSRect(x: rect.minX, y: rect.midY - 11, width: 3, height: 22)
-        NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+        NSColor(Ink.highlight).setFill()
+        bounds.fill()
+        NSColor(Ink.chart).setFill()
+        NSRect(x: 0, y: 0, width: 3, height: bounds.height).fill()
     }
 }
 
@@ -126,7 +121,7 @@ private final class ChangeCell: NSTableCellView {
         super.init(frame: frameRect)
         title.lineBreakMode = .byTruncatingMiddle
         title.textColor = NSColor(Ink.main)
-        subtitle.lineBreakMode = .byTruncatingTail
+        subtitle.lineBreakMode = .byTruncatingMiddle
         addSubview(icon)
         addSubview(title)
         addSubview(subtitle)
@@ -144,7 +139,7 @@ private final class ChangeCell: NSTableCellView {
         let top = floor((bounds.height - nameHeight - statusHeight - 2) / 2)
         title.frame = CGRect(x: 36, y: top, width: width, height: nameHeight)
         subtitle.frame = CGRect(x: 36, y: top + nameHeight + 2, width: width, height: statusHeight)
-        icon.frame = CGRect(x: 12, y: floor(bounds.midY - 10), width: 19, height: 20)
+        icon.frame = CGRect(x: 12, y: top + floor(nameHeight / 2) - 10, width: 19, height: 20)
     }
 
     override var isFlipped: Bool { true }
@@ -152,16 +147,23 @@ private final class ChangeCell: NSTableCellView {
     func show(_ file: FileChange, size: ReadingSize) {
         let path = file.displayPath
         title.font = .systemFont(ofSize: size.title - 1, weight: .medium)
-        subtitle.font = .systemFont(ofSize: size.meta, weight: .regular)
+        subtitle.font = .systemFont(ofSize: size.meta - 0.5, weight: .regular)
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size.meta + 1, weight: .medium)
-        title.stringValue = path
-        subtitle.stringValue = (file.submodule == nil ? "" : "子模块 · ") + file.description
+        let name = file.path.singleLine as NSString
+        title.stringValue = name.lastPathComponent
+        let description = (file.submodule == nil ? "" : "子模块 · ") + file.description
         let status = file.status
-        icon.image = NSImage(systemSymbolName: status.symbol, accessibilityDescription: nil)
-        icon.contentTintColor = NSColor(status.color)
-        subtitle.textColor = NSColor(status.color)
+        let partial = file.hasBothVersions
+        let state = file.stageTitle
+        let directory = name.deletingLastPathComponent
+        subtitle.stringValue = directory.isEmpty ? state : state + " · " + directory
+        icon.image = NSImage(systemSymbolName: partial ? "circle.lefthalf.filled" : status.symbol,
+                             accessibilityDescription: description)
+        icon.contentTintColor = NSColor(partial ? Ink.accent : status.color)
+        subtitle.textColor = NSColor(file.conflict ? Ink.red : partial ? Ink.accent : file.staged ? Ink.green : Ink.muted)
+        needsLayout = true
         needsDisplay = true
-        toolTip = path + "\n" + subtitle.stringValue
-        setAccessibilityLabel(path + "，" + subtitle.stringValue)
+        toolTip = path + "\n" + description
+        setAccessibilityLabel(path + "，" + description)
     }
 }

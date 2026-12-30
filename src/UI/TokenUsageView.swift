@@ -74,7 +74,7 @@ struct PeriodMenu: View {
                 Text(usage.period.rawValue)
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.main)
-                .padding(.horizontal, 11).frame(height: 32).workspaceSurface(fill: Ink.canvas, radius: 9)
+                .padding(.horizontal, 11).frame(height: 32)
         }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("统计时段").accessibilityValue(usage.period.rawValue).help("选择统计时段")
     }
@@ -159,8 +159,7 @@ struct ProjectUsageBar: View {
                         .frame(minHeight: report == nil && usage.error == nil ? (compact ? 76 : 100) : 32)
                 }
             }
-        }.padding(.horizontal, 20).padding(.vertical, compact ? 11 : 16)
-            .workspaceSurface()
+        }.padding(.vertical, compact ? 1 : 4)
     }
 
     private func amount(_ value: TokenMeasurement) -> some View {

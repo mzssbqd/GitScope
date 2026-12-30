@@ -108,11 +108,19 @@ struct ScopeSearch: View {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted) }
                     .buttonStyle(.plain).help("清空搜索")
             }
-        }.font(.system(size: prominent ? 14 : 13)).padding(.horizontal, prominent ? 11 : 9)
+        }.font(.system(size: prominent ? 14 : 13)).padding(.horizontal, prominent ? 0 : 9)
             .frame(height: prominent ? 35 : 28)
-            .background(prominent ? Ink.paper : Ink.inset.opacity(0.8), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(focused ? Ink.accent : Ink.edge,
-                                                                   lineWidth: focused ? 1.5 : 1))
+            .background {
+                if !prominent { RoundedRectangle(cornerRadius: 9).fill(Ink.inset.opacity(0.8)) }
+            }
+            .overlay(alignment: .bottom) {
+                if prominent {
+                    if focused { Rectangle().fill(Ink.accent).frame(height: 1.5) }
+                } else {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(focused ? Ink.accent : Ink.edge,
+                                                                  lineWidth: focused ? 1.5 : 1)
+                }
+            }
     }
 }
 
@@ -197,6 +205,31 @@ extension ReadingSize {
     var treeText: CGFloat { meta + 0.5 }
 }
 
+struct ReadingChoices: View {
+    let preferences: Preferences
+    var body: some View {
+        Picker("阅读字号", selection: Bindable(preferences).readingSize) {
+            Text("标准").tag(ReadingSize.normal)
+            Text("大").tag(ReadingSize.large)
+            Text("特大").tag(ReadingSize.largest)
+        }
+    }
+}
+
+struct ReadingMenu: View {
+    let preferences: Preferences
+
+    var body: some View {
+        Menu {
+            ReadingChoices(preferences: preferences).pickerStyle(.inline)
+        } label: {
+            Image(systemName: "textformat.size").font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Ink.muted).frame(width: 31, height: 32).contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .help("阅读字号").accessibilityLabel("阅读字号")
+    }
+}
+
 /// The sidebar and the three inspectors share one search-field baseline.
 struct WorkspaceSpacing {
     let compact: Bool
@@ -207,14 +240,6 @@ struct WorkspaceSpacing {
 
 extension EnvironmentValues {
     @Entry var workspaceSpacing = WorkspaceSpacing(compact: false)
-}
-
-extension View {
-    func workspaceSurface(fill: Color = Ink.paper, stroke: Color = Ink.edge, radius: CGFloat = 15) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return background(fill, in: shape)
-            .overlay(shape.strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
-    }
 }
 
 /// The visible selection, keyboard focus and hit areas use the same equal-width segments.
@@ -228,13 +253,14 @@ struct ScopeSegments<Option: RawRepresentable & Hashable & CaseIterable>: View w
                 let active = selection == option
                 Button { selection = option } label: {
                     Text(option.rawValue).font(.system(size: 13.5, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? Ink.main : Ink.muted)
+                        .foregroundStyle(active ? Ink.accent : Ink.muted)
                         .frame(maxWidth: .infinity, minHeight: 28)
-                        .background(active ? Ink.paper : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(alignment: .bottom) {
+                            if active { Rectangle().fill(Ink.chart).frame(width: 26, height: 2) }
+                        }
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
             }
-        }.padding(3).background(Ink.edge.opacity(0.76), in: RoundedRectangle(cornerRadius: 10))
-            .accessibilityElement(children: .contain).accessibilityLabel(label)
+        }.accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 }

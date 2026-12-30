@@ -183,7 +183,7 @@ enum GitParser {
                 removed = d
             }
             let path: Data
-            var original: String?
+            var original: Data?
             if fields[2].isEmpty {
                 // A rename carries two more NUL-terminated paths. Never expose half a rename.
                 guard let from = try records.next(), let to = try records.next() else {
@@ -191,11 +191,10 @@ enum GitParser {
                     throw malformed
                 }
                 guard !from.isEmpty, !to.isEmpty else { throw malformed }
-                original = String(decoding: from, as: UTF8.self)
+                original = from
                 path = to
             } else { path = fields[2] }
-            files.append(CommitFile(path: String(decoding: path, as: UTF8.self),
-                                    additions: added, deletions: removed, originalPath: original))
+            files.append(CommitFile(rawPath: path, additions: added, deletions: removed, rawOriginalPath: original))
         }
         return CommitDetails(body: body, files: files, truncated: truncated)
     }

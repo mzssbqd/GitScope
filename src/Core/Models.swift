@@ -47,10 +47,25 @@ struct CommitDetails: Equatable, Sendable {
 }
 
 struct CommitFile: Equatable, Sendable {
-    let path: String
+    let rawPath: Data
     let additions: Int?
     let deletions: Int?
-    var originalPath: String? = nil
+    let rawOriginalPath: Data?
+    var path: String { String(decoding: rawPath, as: UTF8.self) }
+    var originalPath: String? { rawOriginalPath.map { String(decoding: $0, as: UTF8.self) } }
+    var displayPath: String { (originalPath.map { $0.singleLine + " → " } ?? "") + path.singleLine }
+
+    init(rawPath: Data, additions: Int?, deletions: Int?, rawOriginalPath: Data? = nil) {
+        self.rawPath = rawPath
+        self.additions = additions
+        self.deletions = deletions
+        self.rawOriginalPath = rawOriginalPath
+    }
+
+    init(path: String, additions: Int?, deletions: Int?, originalPath: String? = nil) {
+        self.init(rawPath: Data(path.utf8), additions: additions, deletions: deletions,
+                  rawOriginalPath: originalPath.map { Data($0.utf8) })
+    }
 }
 
 struct FileChange: Equatable, Sendable, Identifiable {

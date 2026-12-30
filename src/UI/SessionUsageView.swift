@@ -101,10 +101,10 @@ struct SessionUsageView: View {
                     HStack(alignment: .top, spacing: 16) {
                         ranking(list)
                             .frame(width: floor((proxy.size.width - 16) * 0.47))
-                            .workspaceSurface()
+                        Hairline(vertical: true)
                         ScrollView {
                             inspector(group, selected: selected, list: list, available: proxy.size.height)
-                        }.scrollBounceBehavior(.basedOnSize).workspaceSurface()
+                        }.scrollBounceBehavior(.basedOnSize)
                     }
                 }
             } else {
@@ -122,7 +122,7 @@ struct SessionUsageView: View {
                         }
                     }
                 }.font(.system(size: 16)).foregroundStyle(Ink.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceSurface()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onChange(of: scope) { _, _ in search = ""; showAll = false }
@@ -137,7 +137,7 @@ struct SessionUsageView: View {
         HStack(spacing: 12) {
             Button { usage.detail = nil } label: {
                 Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-                    .frame(width: 35, height: 35).workspaceSurface(radius: 10)
+                    .frame(width: 35, height: 35)
             }.buttonStyle(.plain).accessibilityLabel("返回工作树").help("返回工作树 Esc")
             Text("用量明细").font(.system(size: 24, weight: .bold)).fixedSize()
             Spacer(minLength: 0)
@@ -154,13 +154,12 @@ struct SessionUsageView: View {
                         Text(scopeTitle).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                     }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.main)
-                        .padding(.horizontal, 10).frame(height: 32).workspaceSurface(radius: 9)
+                        .padding(.horizontal, 10).frame(height: 32)
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).frame(maxWidth: 244, alignment: .trailing)
                     .accessibilityLabel("选择工作树").accessibilityValue(scopeTitle).help(scopeTitle)
             }
             PeriodMenu(usage: usage)
-            ReadingSizeControl(preferences: preferences)
-                .padding(.horizontal, 3).frame(height: 35).workspaceSurface(radius: 9)
+            ReadingMenu(preferences: preferences)
         }
     }
 
@@ -249,7 +248,7 @@ struct SessionUsageView: View {
                     let slots = CGFloat(UsageRanking.previewLimit)
                     return min(74, max(44, floor((available - 3 * (slots - 1)) / slots)))
                 }
-                .background(selected ? Ink.highlight : .clear, in: RoundedRectangle(cornerRadius: 9))
+                .background(selected ? Ink.highlight : .clear)
                 .contentShape(Rectangle())
         }.buttonStyle(HoverRowStyle()).accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(name + "，" + state).accessibilityValue(UsageText.exact(total))
@@ -395,7 +394,7 @@ private struct UsageBreakdown: View {
                                 Circle().fill(part.color).frame(width: 9, height: 9)
                                 Text(part.rawValue).font(.system(size: 14, weight: .medium)).lineLimit(1)
                             }.padding(.horizontal, 6).frame(height: 31)
-                                .background(selection == part ? Ink.inset : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(selection == part ? Ink.accent : Ink.main)
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selection == part ? .isSelected : [])
                             .accessibilityValue(UsageText.exact(part.value(counts)))

@@ -415,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             browser.fileQuery = ""
             browser.cachedPatch = false
             browser.selectedFile = path
-            browser.compactDetail = false
+            browser.fileListShown = nil
         case .commit(let hash):
             let rows = menuPanel.history(for: snapshot)?.rows ?? []
             guard let commit = snapshot.commits.first(where: { $0.hash == hash })

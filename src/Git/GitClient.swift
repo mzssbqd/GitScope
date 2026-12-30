@@ -221,6 +221,30 @@ struct GitClient: Sendable {
         return count
     }
 
+    /// Use the same immutable object and merge base as commitDetails. Passing
+    /// both literal paths keeps a rename intact even when its contents changed.
+    func diff(_ tree: Worktree, commit: Commit, file: CommitFile) async throws -> GitDiff {
+        guard GitParser.validHash(commit.hash) else { throw GitReadError.malformed("show") }
+        guard file.additions != nil else { return .notice("二进制文件，不显示文本差异。") }
+        guard let path = relativePath(file.rawPath) else { return .notice("文件路径无法安全转换为 UTF-8。") }
+        var paths = [path]
+        if let source = file.rawOriginalPath {
+            guard let original = relativePath(source) else { return .notice("原路径无法安全转换为 UTF-8。") }
+            paths.append(original)
+        }
+        let length = try await verify(tree)
+        guard commit.hash.utf8.count == length else { throw GitReadError.malformed("show") }
+        let submodules = try await validateFilters(tree, inspectChildren: false)
+        let output = try await GitProcess.run(in: tree.root, tree: tree, [
+            "show", "--format=", "--root", "--diff-merges=first-parent", "--find-renames",
+            "--submodule=short", "--ignore-submodules=\(submodules)", "--no-ext-diff", "--no-textconv",
+            "--no-color", "--no-show-signature", "--no-decorate", "--no-notes", "--patch", commit.hash, "--"
+        ] + paths, limit: 512 * 1024, truncate: true)
+        try checkIdentity(tree)
+        try checkWarnings(output)
+        return textPatch(output.bytes, truncated: output.truncated)
+    }
+
     func diff(_ tree: Worktree, file: FileChange, staged: Bool) async throws -> GitDiff {
         guard !tree.isBare else { return .notice("裸仓库没有工作区差异。") }
         if file.conflict && staged { return .notice("冲突尚未解决，请查看工作区的合并差异。") }
@@ -257,9 +281,13 @@ struct GitClient: Sendable {
             if result.bytes.starts(with: "-\t-\t".utf8) { return .notice("二进制文件，不显示文本差异。") }
             patch = result.bytes[boundary.upperBound...]
         }
+        return textPatch(patch, truncated: result.truncated)
+    }
+
+    private func textPatch(_ patch: Data, truncated: Bool) -> GitDiff {
         if patch.contains(0) { return .notice("差异包含二进制内容。") }
         if patch.isEmpty { return .notice("没有可显示的文本差异。") }
-        return .text(String(decoding: patch, as: UTF8.self), truncated: result.truncated)
+        return .text(String(decoding: patch, as: UTF8.self), truncated: truncated)
     }
 
     private func uncheckedHistory(_ tree: Worktree, from head: String?, skip: Int, limit: Int) async throws -> [Commit] {

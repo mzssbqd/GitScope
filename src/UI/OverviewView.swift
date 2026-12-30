@@ -32,7 +32,8 @@ final class BrowserState {
     var rawPatch = false
     var cachedPatch = false
     var selectedFile: Data? { didSet { if selectedFile != oldValue { cachedPatch = false } } }
-    var compactDetail = false
+    var fileListShown: Bool?
+    var splitPatch: Bool?
     var sessionPanel = false
     private var automaticTree: Worktree?
 
@@ -45,7 +46,7 @@ final class BrowserState {
             history.clear()
             cachedPatch = false
             selectedFile = nil
-            compactDetail = false
+            fileListShown = nil
         }
         model.browse(tree)
     }
@@ -125,8 +126,9 @@ struct OverviewView: View {
             if model.overviewVisible { browser.selectInitial(model) }
         }
         .onExitCommand {
-            if browser.page == .history && browser.history.selected != nil { browser.history.select(nil) }
-            else if browser.page == .changes && browser.compactDetail { browser.compactDetail = false }
+            if browser.page == .history && browser.history.file != nil { browser.history.file = nil }
+            else if browser.page == .history && browser.history.selected != nil { browser.history.select(nil) }
+            else if browser.page == .changes && browser.fileListShown == true { browser.fileListShown = false }
             else if browser.page == .worktrees && browser.board.usage.detail != nil {
                 browser.board.usage.detail = nil
             } else if model.showingSidebar { model.showingSidebar = false }
@@ -181,7 +183,7 @@ struct OverviewView: View {
                             if narrow { model.showingSidebar = false }
                             if page == .worktrees { browser.board.usage.detail = nil }
                             browser.page = page
-                            browser.compactDetail = false
+                            browser.fileListShown = nil
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: page.icon).font(.system(size: 15, weight: .medium))
@@ -189,19 +191,19 @@ struct OverviewView: View {
                                 if !compact && count > 0 {
                                     Text(count > 999 ? "999+" : String(count))
                                         .font(.system(size: 12, weight: .bold).monospacedDigit())
-                                        .foregroundStyle(current ? .white : (model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
-                                        .padding(.horizontal, 5).frame(minWidth: 19, minHeight: 19)
-                                        .background(current ? Color.white.opacity(0.18) : Ink.selected, in: Capsule())
+                                        .foregroundStyle((model.overviewStatus(tree)?.conflicts ?? 0) > 0 ? Ink.red : Ink.accent)
                                 }
                             }
-                            .font(.system(size: 14, weight: current ? .bold : .medium)).lineLimit(1)
-                            .foregroundStyle(current ? .white : Ink.muted)
-                            .frame(width: tabWidth, height: 34)
-                            .background(current ? Ink.action : .clear, in: RoundedRectangle(cornerRadius: 9))
+                            .font(.system(size: 15, weight: current ? .bold : .medium)).lineLimit(1)
+                            .foregroundStyle(current ? Ink.accent : Ink.muted)
+                            .frame(width: tabWidth, height: 62)
+                            .overlay(alignment: .bottom) {
+                                if current { Rectangle().fill(Ink.chart).frame(height: 3).padding(.horizontal, 8) }
+                            }
                             .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
                     }
-                }.padding(4).background(Ink.inset, in: RoundedRectangle(cornerRadius: 12))
+                }
             }
             HStack(spacing: 4) {
                 if let tree = model.browsing {
@@ -325,7 +327,8 @@ struct OverviewView: View {
             } else if let snapshot = model.snapshots[tree] {
                 switch browser.page {
                 case .history:
-                    HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences, reader: browser.history)
+                    HistoryView(snapshot: snapshot, git: model.git, preferences: model.preferences,
+                                browser: browser, reader: browser.history)
                         .id(ObjectIdentifier(browser.history)).id(tree.id + (snapshot.head ?? ""))
                 case .worktrees:
                     let request = ActivityBoard.Request(snapshot: snapshot, model: model)
@@ -371,11 +374,11 @@ struct ProjectSidebar: View {
                 else {
                     IconButton("添加项目 ⌘O", "plus", action: actions.selectFolder)
                         .keyboardShortcut("o").foregroundStyle(Ink.accent)
-                        .frame(width: 35, height: 35).workspaceSurface(radius: 9)
+                        .frame(width: 35, height: 35)
                 }
-            }.padding(.horizontal, 13).padding(.top, spacing.inset)
+            }.padding(.horizontal, 16).padding(.top, spacing.inset)
             ScopeSegments(label: "筛选仓库", selection: $browser.filter)
-                .padding(.horizontal, 13).padding(.vertical, spacing.gap)
+                .padding(.horizontal, 13).padding(.vertical, 7)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     let groups = model.groups
@@ -412,7 +415,7 @@ struct ProjectSidebar: View {
                                     .help("工作树列表未更新 · " + warning)
                             }
                             if !group.projects.isEmpty { options(group.projects) }
-                        }.foregroundStyle(Ink.muted).padding(.horizontal, 7).frame(height: 33).padding(.top, 6)
+                        }.foregroundStyle(Ink.muted).padding(.horizontal, 16).frame(height: 33).padding(.top, 6)
                         if !collapsed {
                             ForEach(group.trees) { tree in
                                 SidebarTree(model: model, browser: browser, tree: tree,
@@ -430,7 +433,7 @@ struct ProjectSidebar: View {
                             }
                         }.frame(maxWidth: .infinity).padding(.top, 40).foregroundStyle(Ink.muted)
                     }
-                }.padding(.horizontal, 9).padding(.bottom, 15)
+                }.padding(.bottom, 15)
             }
         }
         .alert(item: $removing) { group in
@@ -542,13 +545,15 @@ private struct SidebarTree: View {
                     if summary.conflicts > 0 {
                         Label("\(summary.conflicts)", systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.red)
-                    } else { Metric(value: summary.fileCount, tone: Ink.accent) }
+                    } else {
+                        Text(String(summary.fileCount)).font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Ink.accent).monospacedDigit()
+                    }
                 } else if model.loading.contains(tree) && summary == nil { ProgressView().controlSize(.mini) }
-            }.padding(.leading, 22).padding(.trailing, 9).frame(height: needsDirectory ? 48 : 36)
-                .background(selected ? Ink.selected : hovered ? Ink.paper.opacity(0.8) : .clear,
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }.padding(.leading, 32).padding(.trailing, 16).frame(height: needsDirectory ? 48 : 36)
+                .background(selected ? Ink.selected : hovered ? Ink.paper.opacity(0.8) : .clear)
                 .overlay(alignment: .leading) {
-                    if selected { Capsule().fill(Ink.action).frame(width: 3.5, height: 21).padding(.leading, 5) }
+                    if selected { Rectangle().fill(Ink.chart).frame(width: 3) }
                 }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }

@@ -97,6 +97,7 @@ struct RelatedTreesView: View {
                             inventory(visible)
                         }
                         if !board.trees.isEmpty {
+                            Hairline()
                             ProjectUsageBar(usage: board.usage, compact: spacing.compact) {
                                 model.refreshOverview(force: true)
                             }
@@ -106,7 +107,7 @@ struct RelatedTreesView: View {
             }.padding(.horizontal, padding).padding(.vertical, spacing.inset)
                 .frame(maxWidth: 1260, maxHeight: .infinity, alignment: .top)
                 .frame(maxWidth: .infinity)
-        }.background(Ink.canvas)
+        }.background(Ink.paper)
     }
 
     private func heading(count: Int) -> some View {
@@ -116,8 +117,7 @@ struct RelatedTreesView: View {
                 ProgressView().controlSize(.small)
             } else {
                 Text("\(count)").font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(Ink.accent).padding(.horizontal, 9).frame(height: 25)
-                    .background(Ink.selected, in: Capsule()).accessibilityLabel("\(count) 棵工作树")
+                    .foregroundStyle(Ink.muted).accessibilityLabel("\(count) 棵工作树")
             }
             if let error = board.sessionError {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.gold)
@@ -136,11 +136,9 @@ struct RelatedTreesView: View {
                         .font(.system(size: 17, weight: .medium))
                     if filter != .all { Text(filter.rawValue).font(.system(size: 14, weight: .semibold)) }
                 }.padding(.horizontal, 9).frame(height: 35).contentShape(Rectangle())
-                    .workspaceSurface(fill: filter == .all ? Ink.paper : Ink.selected, radius: 9)
             }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help("筛选工作树").accessibilityLabel("筛选工作树").accessibilityValue(filter.rawValue)
-            ReadingSizeControl(preferences: model.preferences)
-                .padding(.horizontal, 3).frame(height: 35).workspaceSurface(radius: 9)
+            ReadingMenu(preferences: model.preferences)
         }
     }
 
@@ -161,8 +159,6 @@ struct RelatedTreesView: View {
                         }
                     }
                 }.scrollBounceBehavior(.basedOnSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .workspaceSurface()
                     .onChange(of: visible.first(where: { board.tree(for: $0) == snapshot.tree })?.path,
                               initial: true) { _, path in
                         if let path, visible.first?.path != path { reader.scrollTo(path, anchor: .center) }
@@ -253,7 +249,7 @@ private struct WorktreeRow: View {
         .overlay(alignment: .bottom) {
             if !last { Hairline().padding(.leading, 80).padding(.trailing, 19) }
         }
-        .background(current ? Ink.highlight : hovered ? Ink.canvas : Ink.paper)
+        .background(hovered ? Ink.canvas : Ink.paper)
         .contentShape(Rectangle()).onHover { hovered = $0 }
         .contextMenu { actions }
     }
@@ -274,7 +270,6 @@ private struct WorktreeRow: View {
                 .foregroundStyle(Ink.main).lineLimit(1).truncationMode(.middle)
             if current {
                 Text("当前").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.accent)
-                    .padding(.horizontal, 7).frame(height: 22).background(Ink.selected, in: RoundedRectangle(cornerRadius: 6))
                     .fixedSize()
             }
             if row.locked {
@@ -315,7 +310,6 @@ private struct WorktreeRow: View {
                 }
             }.foregroundStyle(Ink.green)
                 .padding(.horizontal, layout.editorsBelow ? 0 : 10).padding(.vertical, layout.editorsBelow ? 0 : 7)
-                .background(layout.editorsBelow ? .clear : Ink.positive, in: RoundedRectangle(cornerRadius: 10))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .help("正在修改 " + row.title + "\n" + names.joined(separator: "\n"))
@@ -393,7 +387,7 @@ private struct WorktreeRow: View {
 
     private func navigate(_ page: DetailPage) {
         guard let tree else { return }
-        if page == .changes { browser.fileQuery = ""; browser.compactDetail = false }
+        if page == .changes { browser.fileQuery = ""; browser.fileListShown = nil }
         if current { browser.page = page }
         else { browser.select(tree, model: model, page: page) }
     }
@@ -414,7 +408,6 @@ private struct TreeStatus: View {
         }.foregroundStyle(tone).padding(.horizontal, 5)
             .lineLimit(1).minimumScaleFactor(0.88)
             .frame(maxWidth: .infinity, minHeight: 32)
-            .background(conflict ? Ink.danger : clean ? Ink.positive : Ink.warning, in: Capsule())
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
     }
 }

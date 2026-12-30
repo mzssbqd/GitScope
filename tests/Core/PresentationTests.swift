@@ -174,12 +174,24 @@ final class PresentationTests: XCTestCase {
                 check(Ink.muted, Ink.edge)
                 for color in [Ink.chart, Ink.branch, Ink.violet] { check(color, Ink.paper, minimum: 3) }
                 check(Ink.chart, Ink.edge, minimum: 3)
+                for background in [Ink.paper, Ink.selected, Ink.inset] {
+                    for lane in 0..<8 { check(CommitGraphCell.referenceColor(lane, lane: lane), background) }
+                }
+                for background in [PatchInk.minus, PatchInk.plus] {
+                    for foreground in [PatchInk.comment, PatchInk.keyword, PatchInk.literal, NSColor(Ink.main)] {
+                        check(Color(nsColor: foreground), Color(nsColor: background))
+                    }
+                }
+                check(Ink.red, Color(nsColor: PatchInk.minus))
+                check(Ink.green, Color(nsColor: PatchInk.plus))
+                check(Ink.main, Color(nsColor: PatchInk.inserted))
+                check(Ink.main, Color(nsColor: PatchInk.deleted))
             }
         }
     }
 
     @MainActor
-    func testHistoryContrastIncludesSearchHighlightsAndTintedRefBadges() throws {
+    func testHistoryContrastIncludesSearchHighlightsAndBranchLabels() throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             var samples: [[CGFloat]] = []
             try XCTUnwrap(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
@@ -201,7 +213,6 @@ final class PresentationTests: XCTestCase {
             }
             for bg in [paper, samples[1], samples[2], overlay(gold, paper, alpha: 0.13)] {
                 for text in samples[3...] { check(text, over: bg) }
-                for ref in samples[6...8] { check(ref, over: overlay(ref, bg, alpha: 0.1)) }
             }
         }
     }
@@ -282,11 +293,30 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(replacement.description, "已暂存删除 · 新文件未跟踪")
     }
 
+    @MainActor
+    func testLeftRailAndItsLabelKeepTheirColorAtTheCommonParent() throws {
+        func commit(_ hash: String, _ parents: [String]) -> Commit {
+            Commit(hash: hash, parents: parents, author: "Test", date: .now, subject: hash)
+        }
+        let rows = CommitGraph.rows(for: [commit("M", ["A", "B"]), commit("B", ["X"]),
+                                          commit("A", ["X"]), commit("X", [])])
+        let common = try XCTUnwrap(rows.last)
+        XCTAssertEqual(common.colorIndex, rows[1].colorIndex)
+        XCTAssertEqual(CommitGraphCell.trackColor(common.column, index: common.colorIndex), Ink.chart)
+        XCTAssertEqual(CommitGraphCell.referenceColor(common.colorIndex, lane: common.column), Ink.accent)
+        XCTAssertEqual(CommitGraphCell.trackColor(rows[1].column, index: rows[1].colorIndex), Ink.branch)
+        XCTAssertEqual(CommitGraphCell.referenceColor(rows[1].colorIndex, lane: rows[1].column), Ink.green)
+    }
+
     func testFilePresentationDistinguishesStatusesAndUnusualPaths() {
         let file = FileChange(rawPath: Data("新\n名称.txt".utf8), originalPath: Data("原\t名称".utf8),
                               index: "R", working: "M")
         XCTAssertEqual(file.displayPath, "原⇥名称 → 新↵名称.txt")
         XCTAssertEqual(file.description, "部分暂存")
+        XCTAssertEqual(file.stageTitle, "部分暂存")
+        XCTAssertTrue(file.hasBothVersions)
+        XCTAssertEqual(FileChange(rawPath: file.rawPath, index: ".", working: "M").stageTitle, "未暂存")
+        XCTAssertEqual(FileChange(rawPath: file.rawPath, index: "R", working: ".").stageTitle, "已暂存")
         XCTAssertEqual(Upstream.tracking(name: "origin/main", ahead: 2, behind: 3).indicators, " ↑2 ↓3")
         XCTAssertFalse(Upstream.gone("origin/main").text.contains("最新"))
         XCTAssertEqual(Set([Upstream.none.text, Upstream.detached.text, Upstream.unborn.text,

@@ -39,8 +39,11 @@ GitScope/
 │   │   ├── PopoverView.swift     会话依据、文件预览、提交小图和候选选择
 │   │   ├── HistoryView.swift     提交范围、分页、搜索与详情
 │   │   ├── ChangeTable.swift     原生文件列表与行复用
-│   │   ├── FileChangesView.swift 文件筛选、差异切换和文本预览
+│   │   ├── FileChangesView.swift 文件筛选、暂存区和历史差异预览
+│   │   ├── PatchPages.swift      差异读取、原文分页和显示范围
 │   │   ├── PatchLayout.swift     有界解析差异块、新旧行号及增删数
+│   │   ├── PatchComparison.swift 对齐增删行、定位行内变化和选区
+│   │   ├── PatchCanvas.swift     原生文本排版、同步滚动和改动分布
 │   │   └── SettingsView.swift    入口、外观、扫描、绑定和诊断
 │   ├── Resources/GitScope.icns   签入工程的原生图标
 │   └── Info.plist                菜单栏应用标志和构建标识

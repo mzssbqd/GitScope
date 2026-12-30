@@ -16,10 +16,17 @@ extension FileChange {
         }
     }
 
-    var description: String {
+    var hasBothVersions: Bool { staged && (unstaged || alsoUntracked) }
+
+    var stageTitle: String {
         if conflict || untracked { return status.label }
-        if staged && unstaged { return "部分暂存" }
-        return (staged ? "已暂存" : "未暂存") + " · " + status.label
+        if hasBothVersions { return "部分暂存" }
+        return staged ? "已暂存" : "未暂存"
+    }
+
+    var description: String {
+        if conflict || untracked || hasBothVersions { return stageTitle }
+        return stageTitle + " · " + status.label
     }
 
     var displayPath: String {
@@ -68,23 +75,22 @@ struct FileChangesView: View {
                 clean
             } else {
                 GeometryReader { proxy in
-                    if proxy.size.width < 628 {
-                        if browser.compactDetail {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Button { browser.compactDetail = false } label: {
-                                    Label("文件列表", systemImage: "chevron.left")
-                                }.buttonStyle(.link).padding(.horizontal, 15).frame(height: 36)
-                                Hairline()
-                                diff
-                            }
-                        } else { files(compact: true) }
-                    } else {
-                        HStack(spacing: 0) {
-                            files(compact: false)
-                                .frame(width: min(310, max(208, proxy.size.width * 0.26)))
-                                .background(Ink.canvas)
+                    let roomy = proxy.size.width >= 990
+                    let showing = browser.fileListShown ?? roomy
+                    HStack(spacing: 0) {
+                        if showing {
+                            files(compact: !roomy)
+                                .frame(width: min(272, max(194, floor(proxy.size.width * 0.205))))
                             Hairline(vertical: true)
-                            diff.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        if let selected {
+                            DiffPane(git: git, snapshot: snapshot, target: .file(selected), browser: browser,
+                                     preferences: preferences, filesShown: showing) {
+                                browser.fileListShown = !showing
+                            }
+                        } else {
+                            Button("清除文件筛选") { browser.fileQuery = "" }.buttonStyle(.link)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                 }
@@ -110,16 +116,17 @@ struct FileChangesView: View {
                 .font(.system(size: 38, weight: .medium)).foregroundStyle(Ink.green)
             Text(snapshot.headline).font(.system(size: 22, weight: .bold))
             if let commit = snapshot.commits.first {
-                Text(commit.subject.singleLine).font(.system(size: 16, weight: .medium)).lineLimit(2)
-                    .multilineTextAlignment(.center).help(commit.subject)
-                HStack(spacing: 11) {
-                    HashButton(commit: commit)
-                    Text(commit.author.singleLine).lineLimit(1)
-                    Text(commit.date, format: .dateTime.year().month().day().hour().minute())
-                }.font(.system(size: 13.5)).foregroundStyle(Ink.muted)
-                Button { browser.page = .history } label: {
-                    Label("查看提交图", systemImage: "arrow.triangle.branch")
-                }.buttonStyle(ScopeButtonStyle(kind: .primary)).padding(.top, 9)
+                Button {
+                    browser.history.select(commit)
+                    browser.page = .history
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "clock.arrow.circlepath")
+                        Text("查看最近提交")
+                        Text(commit.subject.singleLine).lineLimit(1).truncationMode(.tail)
+                        Image(systemName: "chevron.right")
+                    }.font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.accent)
+                }.buttonStyle(.plain).help(commit.subject).frame(maxWidth: 560)
             } else { Text("尚无提交").foregroundStyle(Ink.muted) }
             Spacer(minLength: 0)
         }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -133,7 +140,7 @@ struct FileChangesView: View {
                     Text("\(items.count)").font(Ink.caption).monospacedDigit()
                         .foregroundStyle(Ink.muted).fixedSize().help("当前列表的改动文件数")
                 }
-            }.padding(.horizontal, 11).frame(height: spacing.toolbarHeight)
+            }.padding(.horizontal, 16).frame(height: spacing.toolbarHeight)
             if items.isEmpty {
                 if completed == query {
                     Text("没有匹配的文件").font(.system(size: 14)).foregroundStyle(Ink.muted)
@@ -141,138 +148,115 @@ struct FileChangesView: View {
                 } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
             } else {
                 ChangeTable(files: items, date: snapshot.readAt, term: query.term,
-                            selection: browser.selectedFile, compact: compact, size: preferences.readingSize) { change in
+                            selection: selected?.id, size: preferences.readingSize) { change in
                     browser.selectedFile = change.id
-                    browser.compactDetail = compact
+                    if compact { browser.fileListShown = nil }
                 }.padding(.bottom, 6)
             }
         }
     }
+}
 
-    @ViewBuilder private var diff: some View {
-        if let selected {
-            GeometryReader { proxy in
-                DiffPane(git: git, snapshot: snapshot, change: selected, browser: browser,
-                         preferences: preferences, wide: proxy.size.width >= 590)
-                    .id(selected.id)
-            }
-        } else {
-            Label("选择文件查看差异", systemImage: "doc.text.magnifyingglass")
-                .font(.system(size: 15)).foregroundStyle(Ink.muted)
-        }
+struct LineDelta: View {
+    let added: Int
+    let removed: Int
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("+\(added)").foregroundStyle(Ink.green)
+            Text("−\(removed)").foregroundStyle(Ink.red)
+        }.font(.system(size: size, weight: .semibold, design: .monospaced)).fixedSize()
+            .accessibilityElement(children: .ignore).accessibilityLabel("新增 \(added) 行，删除 \(removed) 行")
     }
 }
 
-private struct DiffRequest: Hashable {
-    let tree: Worktree
-    let readAt: Date
-    let path: Data
-    let staged: Bool
-}
-
-/// Page very large patches before handing them to TextKit. Never split a UTF-8 scalar.
-struct PatchPages: Equatable, Sendable {
-    let pages: [String]
-    let truncated: Bool
-    let layout: PatchLayout
-
-    init(_ text: String, truncated: Bool, size: Int = 32 * 1024) {
-        layout = PatchLayout(text, truncated: truncated)
-        let data = Array(text.utf8)
-        var result: [String] = []
-        var offset = 0
-        while offset < data.count {
-            var end = min(offset + max(8, size), data.count)
-            if end < data.count {
-                let tail = data[(offset + (end - offset) / 2)..<end]
-                if let lf = tail.lastIndex(of: 10) { end = lf + 1 }
-                while data[end] & 0xc0 == 0x80 { end -= 1 }
-            }
-            result.append(String(decoding: data[offset..<end], as: UTF8.self))
-            offset = end
-        }
-        pages = result
-        self.truncated = truncated
-    }
-
-    static func load(git: GitClient, snapshot: GitSnapshot, change: FileChange, staged: Bool) async throws -> Result {
-        let diff = try await git.diff(snapshot.tree, file: change, staged: staged)
-        try Task.checkCancellation()
-        switch diff {
-        case .notice(let message): return .notice(message)
-        case .text(let text, let truncated):
-            return .patch(PatchPages(text, truncated: truncated))
-        }
-    }
-
-    enum Result: Sendable {
-        case notice(String), patch(PatchPages)
-    }
-}
-
-private struct DiffPane: View {
+struct DiffPane: View {
     @Environment(\.workspaceSpacing) private var spacing
     let git: GitClient
     let snapshot: GitSnapshot
-    let change: FileChange
+    let target: PatchTarget
     @Bindable var browser: BrowserState
     let preferences: Preferences
-    let wide: Bool
-    @State private var content: PatchPages.Result?
+    let filesShown: Bool
+    let navigate: () -> Void
+    @State private var loaded: (request: DiffRequest, content: PatchPages.Result)?
     @State private var currentPage = 0
+    @State private var jump = 0
     @State private var copied = false
 
-    private var partial: Bool { change.staged && (change.unstaged || change.alsoUntracked) }
-    private var staged: Bool { partial ? browser.cachedPatch : change.staged }
     private var request: DiffRequest {
-        DiffRequest(tree: snapshot.tree, readAt: snapshot.readAt, path: change.id, staged: staged)
+        let staged: Bool
+        if case .file(let file) = target {
+            staged = file.hasBothVersions ? browser.cachedPatch : file.staged
+        } else { staged = false }
+        let stamp: Date
+        if case .commit = target { stamp = .distantPast }
+        else { stamp = snapshot.readAt }
+        return DiffRequest(tree: snapshot.tree, readAt: stamp, target: target, staged: staged)
+    }
+
+    /// Retain the same file while a background status refresh is in flight.
+    /// Never let its code appear under a different path, object or staging area.
+    private var content: PatchPages.Result? {
+        guard let loaded, loaded.request.samePreview(as: request) else { return nil }
+        return loaded.content
+    }
+
+    private func mode(_ patch: PatchPages, width: CGFloat) -> PatchMode {
+        if browser.rawPatch || !patch.layout.hasHunks { return .raw }
+        if let split = browser.splitPatch { return split ? .split : .unified }
+        let both = patch.comparison.blocks.contains { $0.added > 0 } && patch.comparison.blocks.contains { $0.removed > 0 }
+        return both && width >= 56 * preferences.readingSize.code ? .split : .unified
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                Text(change.displayPath).font(.system(size: preferences.readingSize.title, weight: .semibold))
-                    .lineLimit(1).truncationMode(.middle)
-                    .textSelection(.enabled).help(change.displayPath)
-                Spacer(minLength: 0)
-                if partial {
-                    Picker("差异范围", selection: $browser.cachedPatch) {
-                        Text(change.alsoUntracked ? "未跟踪" : "未暂存").tag(false)
-                        Text("已暂存").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                        .help("切换工作目录和暂存区的差异")
-                } else if !wide {
-                    Text(change.description).font(Ink.caption).foregroundStyle(change.status.color)
-                        .lineLimit(1).fixedSize().help(change.description)
+        GeometryReader { frame in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 11) {
+                    navigation
+                    Text(target.title).font(.system(size: preferences.readingSize.title + 1, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(target.title)
+                        .contextMenu { Button("复制文件路径") { SystemAction.copy(target.path) } }
+                    if case .patch(let patch) = content, let added = patch.layout.additions,
+                       let removed = patch.layout.deletions, frame.size.width >= 465 {
+                        LineDelta(added: added, removed: removed, size: preferences.readingSize.meta)
+                    }
+                    Spacer(minLength: 0)
+                    scope
+                    if case .patch(let patch) = content {
+                        controls(patch, mode: mode(patch, width: frame.size.width))
+                    }
+                }.padding(.horizontal, 15).frame(height: spacing.toolbarHeight)
+                Hairline()
+                switch content {
+                case nil:
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .notice(let message):
+                    VStack(spacing: 15) {
+                        Image(systemName: "doc.text.magnifyingglass").font(.system(size: 36)).foregroundStyle(Ink.muted)
+                        Text(message).font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                            .multilineTextAlignment(.center)
+                    }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .patch(let patch):
+                    preview(patch, mode: mode(patch, width: frame.size.width))
                 }
-                if wide, case .patch(let patch) = content {
-                    Hairline(vertical: true).frame(height: 19).padding(.horizontal, 3)
-                    controls(patch, expanded: false)
-                }
-            }.padding(.horizontal, 13).frame(height: spacing.toolbarHeight)
-            Hairline()
-            switch content {
-            case nil:
-                ProgressView("正在读取差异…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .notice(let message):
-                VStack(spacing: 14) {
-                    Image(systemName: "doc.text.magnifyingglass").font(.system(size: 34)).foregroundStyle(Ink.accent)
-                    Text(message).font(.system(size: 14)).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
-                }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .patch(let patch):
-                preview(patch)
             }
         }
         .onChange(of: browser.rawPatch) { _, _ in currentPage = 0 }
         .task(id: request) {
-            content = nil
-            currentPage = 0
+            let key = request
+            if loaded?.request.samePreview(as: key) != true {
+                loaded = nil
+                currentPage = 0
+                copied = false
+            }
             do {
-                let next = try await PatchPages.load(git: git, snapshot: snapshot, change: change, staged: request.staged)
+                let next = try await PatchPages.load(git: git, request: key)
                 try Task.checkCancellation()
-                content = next
+                loaded = (key, next)
             } catch is CancellationError { return }
-            catch { content = .notice(error.localizedDescription) }
+            catch { if !Task.isCancelled { loaded = (key, .notice(error.localizedDescription)) } }
         }
         .task(id: copied) {
             if copied {
@@ -282,174 +266,102 @@ private struct DiffPane: View {
         }
     }
 
-    private func controls(_ patch: PatchPages, expanded: Bool) -> some View {
-        let raw = browser.rawPatch || !patch.layout.hasHunks
-        return HStack(spacing: 8) {
-            if let added = patch.layout.additions, let removed = patch.layout.deletions {
-                LineCounts(added: added, removed: removed)
-            } else {
-                Text(patch.layout.exceededLimit ? "大补丁 · 原文" : "差异")
-                    .font(Ink.caption).foregroundStyle(Ink.muted).lineLimit(1)
-            }
-            if expanded { Spacer(minLength: 0) }
-            if patch.layout.hasHunks {
-                Button(raw ? "行号视图" : "原文") {
-                    browser.rawPatch.toggle()
-                }.buttonStyle(.plain).foregroundStyle(Ink.muted).fixedSize().help(raw ? "查看前后行号和增删" : "查看原始补丁")
-            }
-            ReadingSizeControl(preferences: preferences)
-            IconButton(patch.truncated ? "复制当前已读取的原文" : "复制原始补丁", copied ? "checkmark" : "doc.on.doc") {
-                SystemAction.copy(patch.pages.joined())
-                copied = true
-            }.foregroundStyle(copied ? Ink.green : Ink.muted)
+    @ViewBuilder private var navigation: some View {
+        if case .commit = target {
+            IconButton("返回提交详情", "chevron.left", action: navigate)
+        } else {
+            IconButton(filesShown ? "收起文件列表" : "显示文件列表", "list.bullet", action: navigate)
+                .foregroundStyle(filesShown ? Ink.accent : Ink.muted)
         }
     }
 
-    private func preview(_ patch: PatchPages) -> some View {
-        let raw = browser.rawPatch || !patch.layout.hasHunks
-        let count = raw ? patch.pages.count : (patch.layout.lines.count + DiffTextView.pageLength - 1) / DiffTextView.pageLength
+    @ViewBuilder private var scope: some View {
+        switch target {
+        case .commit(let commit, _):
+            HashButton(commit: commit, pointSize: preferences.readingSize.meta)
+                .fixedSize().help(commit.subject)
+        case .file(let file):
+            if file.hasBothVersions {
+                let working = file.alsoUntracked ? "未跟踪" : "未暂存"
+                Menu {
+                    Picker("差异范围", selection: $browser.cachedPatch) {
+                        Text(working).tag(false)
+                        Text("已暂存").tag(true)
+                    }.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(browser.cachedPatch ? "已暂存" : working)
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+                    }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
+                        .frame(height: 32).contentShape(Rectangle())
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("差异范围").help("切换工作区和暂存区的差异")
+            } else {
+                Text(file.stageTitle)
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(file.conflict ? Ink.red : Ink.muted)
+                    .fixedSize().help(file.description)
+            }
+        }
+    }
+
+    @ViewBuilder private func controls(_ patch: PatchPages, mode: PatchMode) -> some View {
+        if patch.layout.hasHunks {
+            if mode == .raw {
+                Button("返回对照") { browser.rawPatch = false }.buttonStyle(.link).fixedSize()
+            } else {
+                IconButton(mode == .split ? "切换到单列差异" : "左右对照",
+                           mode == .split ? "rectangle.split.1x2" : "rectangle.split.2x1") {
+                    browser.splitPatch = mode != .split
+                }.foregroundStyle(Ink.muted)
+            }
+        }
+        Menu {
+            if patch.layout.hasHunks {
+                if mode != .raw && patch.comparison.blocks.count > 1 {
+                    Button("上一处改动") { jump -= 1 }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    Button("下一处改动") { jump += 1 }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    Divider()
+                }
+                Button(mode == .raw ? "显示代码差异" : "显示原始补丁") { browser.rawPatch.toggle() }
+                if browser.splitPatch != nil {
+                    Button("自动选择对照方式") { browser.splitPatch = nil; browser.rawPatch = false }
+                }
+            }
+            Button(patch.truncated ? "复制已载入的补丁" : "复制原始补丁") {
+                SystemAction.copy(patch.pages.joined())
+                copied = true
+            }
+            Button("复制文件路径") { SystemAction.copy(target.path) }
+            Divider()
+            ReadingChoices(preferences: preferences)
+        } label: {
+            Image(systemName: copied ? "checkmark" : "ellipsis")
+                .font(.system(size: 17, weight: .semibold)).foregroundStyle(copied ? Ink.green : Ink.muted)
+                .frame(width: 30, height: 32).contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("更多差异操作").help("定位改动、原始补丁和字号")
+    }
+
+    @ViewBuilder private func preview(_ patch: PatchPages, mode: PatchMode) -> some View {
+        let count = mode == .raw ? patch.pages.count : 1
         let page = min(currentPage, max(0, count - 1))
-        return VStack(alignment: .leading, spacing: 0) {
-            if !wide {
-                controls(patch, expanded: true).padding(.horizontal, 12).frame(height: 34)
-            }
-            if count > 0 {
-                DiffTextView(patch: patch, request: request, page: page, raw: raw, size: preferences.readingSize)
-            }
-            if count > 1 || patch.truncated {
-                Hairline()
-                HStack(spacing: 6) {
-                    if patch.truncated { Text("已截断至 512 KiB").foregroundStyle(Ink.gold) }
-                    Spacer(minLength: 0)
+        if count > 0 {
+            PatchCanvas(patch: patch, request: loaded?.request ?? request, page: page, mode: mode,
+                        size: preferences.readingSize, jump: jump)
+        }
+        if count > 1 || patch.truncated || patch.layout.exceededLimit {
+            Hairline()
+            HStack(spacing: 6) {
+                if patch.truncated { Text("已截断至 512 KiB").foregroundStyle(Ink.gold) }
+                if patch.layout.exceededLimit { Text("大补丁 · 原文").foregroundStyle(Ink.muted) }
+                Spacer(minLength: 0)
+                if count > 1 {
                     IconButton("上一页", "chevron.left") { currentPage = max(0, page - 1) }.disabled(page == 0)
                     Text("\(page + 1) / \(count)").monospacedDigit()
                     IconButton("下一页", "chevron.right") { currentPage = min(count - 1, page + 1) }
                         .disabled(page + 1 >= count)
-                }.font(Ink.caption).padding(.horizontal, 12).frame(height: 39)
-            }
-        }
-    }
-}
-
-/// Native TextKit selection stays available without instantiating a view for each changed line.
-final class PatchEditor: NSTextView {
-    fileprivate var request: DiffRequest?
-    fileprivate var page = -1
-    fileprivate var raw = false
-    fileprivate var size: ReadingSize?
-    fileprivate var scheme: ColorScheme?
-}
-
-private struct DiffTextView: NSViewRepresentable {
-    let patch: PatchPages
-    let request: DiffRequest
-    let page: Int
-    let raw: Bool
-    let size: ReadingSize
-    static let pageLength = 256
-    @Environment(\.colorScheme) private var scheme
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        let editor = PatchEditor(frame: .zero)
-        scroll.drawsBackground = false
-        editor.drawsBackground = false
-        editor.isEditable = false
-        editor.isSelectable = true
-        editor.isAutomaticLinkDetectionEnabled = false
-        editor.allowsUndo = false
-        editor.usesFindBar = true
-        editor.isHorizontallyResizable = true
-        editor.isVerticallyResizable = true
-        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.textContainerInset = NSSize(width: 4, height: 7)
-        editor.textContainer?.widthTracksTextView = false
-        editor.textContainer?.containerSize = editor.maxSize
-        editor.layoutManager?.allowsNonContiguousLayout = true
-        editor.autoresizingMask = [.width]
-        scroll.documentView = editor
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let editor = scroll.documentView as? PatchEditor else { return }
-        let changed = editor.request != request || page != editor.page || raw != editor.raw
-        guard changed || size != editor.size || scheme != editor.scheme else { return }
-        editor.request = request
-        editor.page = page
-        editor.raw = raw
-        editor.size = size
-        editor.scheme = scheme
-        let format = NSMutableParagraphStyle()
-        format.minimumLineHeight = size.code + 7
-        format.lineBreakMode = .byClipping
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: size.code, weight: .regular),
-            .foregroundColor: NSColor(Ink.main), .paragraphStyle: format
-        ]
-        let value: NSAttributedString
-        if raw {
-            value = NSAttributedString(string: patch.pages[page], attributes: attrs)
-        } else {
-            value = numbered(attrs)
-        }
-        editor.textStorage?.setAttributedString(value)
-        if changed { editor.scrollToBeginningOfDocument(nil) }
-    }
-
-    private func numbered(_ attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
-        let result = NSMutableAttributedString(string: "")
-        let start = page * Self.pageLength
-        let lines = patch.layout.lines[start..<min(patch.layout.lines.count, start + Self.pageLength)]
-        let width = max(2, String(lines.map { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0).count)
-        let lineColor = NSColor(Ink.subtle)
-        let plus = NSColor.scope(0xe7f8ed, 0x153123)
-        let minus = NSColor.scope(0xffedeb, 0x3a2226)
-        let hunk = NSColor(Ink.inset)
-        func column(_ n: Int?) -> String {
-            let label = n.map(String.init) ?? ""
-            return String(repeating: " ", count: max(0, width - label.count)) + label
-        }
-        let addedGutter = NSColor.scope(0xcdf0da, 0x1b4726)
-        let removedGutter = NSColor.scope(0xffd6d2, 0x56222a)
-        for line in lines {
-            var style = attrs
-            switch line.kind {
-            case .header: continue
-            case .hunk:
-                style[.foregroundColor] = NSColor(Ink.muted)
-                style[.backgroundColor] = hunk
-            case .note:
-                style[.foregroundColor] = lineColor
-            case .added, .removed, .context:
-                var gutter = attrs
-                if line.kind == .added {
-                    style[.backgroundColor] = plus
-                    gutter[.backgroundColor] = addedGutter
-                    gutter[.foregroundColor] = NSColor(Ink.green)
-                } else if line.kind == .removed {
-                    style[.backgroundColor] = minus
-                    gutter[.backgroundColor] = removedGutter
-                    gutter[.foregroundColor] = NSColor(Ink.red)
-                } else {
-                    gutter[.backgroundColor] = NSColor(Ink.sidebar)
-                    gutter[.foregroundColor] = lineColor
                 }
-                let prefix = " " + column(line.oldNumber) + "  " + column(line.newNumber) + "  "
-                result.append(NSAttributedString(string: prefix, attributes: gutter))
-                // Keep the patch text intact. Git's one-byte marker belongs visually to the gutter.
-                let marker = result.length
-                result.append(NSAttributedString(string: line.text + "\n", attributes: style))
-                if !line.text.isEmpty {
-                    gutter[.kern] = size.code * 0.75
-                    result.addAttributes(gutter, range: NSRange(location: marker, length: 1))
-                }
-                continue
-            }
-            result.append(NSAttributedString(string: line.text + "\n", attributes: style))
+            }.font(Ink.caption).padding(.horizontal, 12).frame(height: 38)
         }
-        return result
     }
 }

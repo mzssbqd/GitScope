@@ -86,6 +86,11 @@ final class BundleCheck {
                 case "toggle-head":
                     guard let row = app.browser.history.rows.first else { throw CocoaError(.coderInvalidValue) }
                     app.browser.history.toggle(row.commit)
+                case "open-commit-file":
+                    let reader = app.browser.history
+                    guard let file = reader.details?.files.first else { throw CocoaError(.coderInvalidValue) }
+                    reader.file = file
+                case "close-commit-file": app.browser.history.file = nil
                 case "close-detail": app.browser.history.select(nil)
                 case "search-history": app.browser.history.query = "clock"
                 case "search-author": app.browser.history.query = "GitScope Tests"
@@ -221,6 +226,33 @@ final class BundleCheck {
                     output["closed"] = !app.popover.isShown
                 case "raw-view": app.browser.rawPatch = true
                 case "number-view": app.browser.rawPatch = false
+                case "split-diff": app.browser.splitPatch = true
+                case "unified-diff": app.browser.splitPatch = false
+                case "auto-diff": app.browser.splitPatch = nil
+                case "show-files": app.browser.fileListShown = true
+                case "auto-files": app.browser.fileListShown = nil
+                case "hide-files": app.browser.fileListShown = false
+                case "patch-probe":
+                    let content = app.overviewWindow?.contentView
+                    guard let viewport: PatchViewport = child(of: content, matching: { _ in true }),
+                          let before: PatchEditor = child(of: content, matching: { $0.column == .old }),
+                          let after: PatchEditor = child(of: content, matching: { $0.column == .new }),
+                          let left = before.enclosingScrollView?.contentView,
+                          let right = after.enclosingScrollView?.contentView else { throw CocoaError(.coderInvalidValue) }
+                    output["wrapped"] = after.offsets.last ?? 0 > CGFloat(after.rows.count) * after.lineHeight
+                    viewport.moveChange(forward: true)
+                    let moved = right.bounds.minY > 0 && left.bounds.minY == right.bounds.minY
+                    left.scroll(to: NSPoint(x: 0, y: 152))
+                    output["synchronized"] = moved && abs(right.bounds.minY - 152) < 1
+                    let clipboard = NSPasteboard.withUniqueName()
+                    defer { clipboard.releaseGlobally() }
+                    before.setSelectedRange(NSRange(location: 0, length: before.string.utf16.count))
+                    let copied = before.writeSelection(to: clipboard, type: .string)
+                    before.setSelectedRange(NSRange(location: 0, length: 0))
+                    let expected = before.rows.compactMap { $0?.text }.joined(separator: "\n") + "\n"
+                    output["copyCode"] = copied && before.rows.contains(where: { $0 == nil })
+                        && clipboard.string(forType: .string) == expected
+                    left.scroll(to: .zero)
                 case "staged": app.browser.cachedPatch = true
                 case "unstaged": app.browser.cachedPatch = false
                 case "search-file": app.browser.fileQuery = "timeLINE"
@@ -379,12 +411,29 @@ final class BundleCheck {
                     output["historyFiles"] = graph.details?.files.count ?? -1
                     output["historyError"] = graph.error != nil || graph.detailError != nil
                     output["readingSize"] = Int(model.preferences.readingSize.title)
-                    let editor: PatchEditor? = child(of: app.overviewWindow?.contentView, matching: { !$0.isEditable })
+                    let content = app.overviewWindow?.contentView
+                    let editor: PatchEditor? = child(of: content, matching: { !$0.isEditable && $0.column != .old })
+                    let before: PatchEditor? = child(of: content, matching: { !$0.isEditable && $0.column == .old })
+                    let raw = editor?.column == .raw
+                    func added(_ line: String) -> Bool {
+                        if raw { return editor?.string.contains("+" + line) == true }
+                        return editor?.rows.contains { $0?.kind == .added && $0?.text.contains(line) == true } == true
+                    }
+                    func aligned(_ view: PatchEditor) -> Bool {
+                        let origins = view.lineOrigins()
+                        return !view.rows.isEmpty && origins.count == view.offsets.count &&
+                            zip(origins, view.offsets).allSatisfy { abs($0 - $1) < 0.75 }
+                    }
                     output["patch"] = editor?.string.isEmpty == false
-                    output["raw"] = editor?.string.contains("diff --git") == true
-                    output["numbered"] = editor?.string.contains("@@") == true && editor?.string.contains("diff --git") == false
-                    output["inWorktree"] = editor?.string.contains("+let limit = 42") == true
-                    output["inIndex"] = editor?.string.contains("+let interval = 400") == true
+                    output["raw"] = raw && editor?.string.contains("diff --git") == true
+                    output["numbered"] = editor?.rows.contains { $0?.new != nil || $0?.old != nil } == true
+                    output["splitPatch"] = before != nil && editor?.column == .new
+                    output["alignedPatch"] = editor.map(aligned) == true && (before.map(aligned) ?? true)
+                        && (before == nil || editor?.offsets == before?.offsets)
+                    output["wordMarks"] = editor?.rows.reduce(0) { $0 + ($1?.marks.count ?? 0) } ?? 0
+                    output["inWorktree"] = added("let limit = 42")
+                    output["inIndex"] = added("let interval = 400")
+                    output["historicalPatch"] = graph.file != nil && added("let tz =")
                     output["rows"] = child(of: app.overviewWindow?.contentView, matching: {
                         (table: NSTableView) in table.delegate is ChangeTable.Coordinator
                     })?.numberOfRows ?? 0

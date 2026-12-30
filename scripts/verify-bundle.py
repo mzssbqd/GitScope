@@ -35,10 +35,23 @@ def git(path, *args):
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=15)
 
 
+def timeline(interval, limit):
+    lines = [f"let interval = {interval}", f"let limit = {limit}"]
+    for index in range(48):
+        if limit == 42 and index % 5 == 3:
+            if index == 3:
+                lines.append("let added = true")
+            value = "👨‍👩‍👧‍👧 播放进度 e\u0301 " * 8
+        else:
+            value = str(index)
+        lines.append(f'let label{index} = "{value}"')
+    return "\n".join(lines) + "\n"
+
+
 def repository(path, branch="main"):
     path.mkdir(parents=True)
     git(path, "init", "-q", "-b", branch)
-    (path / "Timeline.swift").write_text("let interval = 300\nlet limit = 20\n")
+    (path / "Timeline.swift").write_text(timeline(300, 20))
     (path / "README.md").write_text("# Aurora\n\n本地应用示例\n")
     git(path, "add", ".")
     git(path, "commit", "-qm", "feat: add local timeline")
@@ -89,9 +102,9 @@ class Fixture:
         git(self.a, "switch", "-q", "main")
         self.calendar = root / "Calendar"
         git(self.a, "worktree", "add", "-q", str(self.calendar), "topic/日历")
-        (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 20\n")
+        (self.a / "Timeline.swift").write_text(timeline(400, 20))
         git(self.a, "add", "Timeline.swift")
-        (self.a / "Timeline.swift").write_text("let interval = 400\nlet limit = 42\n")
+        (self.a / "Timeline.swift").write_text(timeline(400, 42))
         (self.a / "README.md").write_text("# Aurora\n\n在本机整理项目\n+ 支持独立工作树\n")
         (self.a / "说明 · 新增.md").write_text("untracked content never shown")
         self.parent = root / "Projects"
@@ -814,14 +827,33 @@ def exercise(executable, fixture, options):
                 initial = client.wait(lambda r: r.get("rows") == 3 and r.get("patch"))
                 assert not initial["sidebar"], initial
                 assert client.query("library")["sidebar"]
-                client.wait(lambda r: r.get("rows") == 3 and r.get("patch") and r["sidebar"])
+                client.wait(lambda r: r.get("rows") == 0 and r.get("patch") and r["sidebar"])
                 capture(client, options.capture, "sidebar")
+                client.query("show-files")
+                client.wait(lambda r: r.get("rows") == 3 and r["sidebar"] and r.get("patch"))
+                client.query("auto-files")
                 assert not client.query("hide-library")["sidebar"]
+                client.wait(lambda r: r.get("rows") == 3)
                 next_row = client.query("next")
                 assert next_row["selected"] and next_row["row"] == 1, next_row
                 time.sleep(.15)
-                client.wait(lambda r: r.get("numbered") and r.get("inWorktree"))
+                client.wait(lambda r: r.get("numbered") and r.get("inWorktree") and r.get("splitPatch")
+                            and r.get("alignedPatch") and r.get("wordMarks", 0) > 0)
                 capture(client, options.capture, "partial")
+                checked = client.query("patch-probe")
+                assert checked["wrapped"] and checked["copyCode"] and checked["synchronized"], checked
+                result["patchScrollAndCopy"] = True
+                client.query("unified-diff")
+                client.wait(lambda r: r.get("alignedPatch") and not r["splitPatch"] and r["inWorktree"])
+                client.query("auto-diff")
+                client.query("minimum")
+                client.wait(lambda r: r.get("alignedPatch") and not r["splitPatch"] and r["inWorktree"])
+                client.query("split-diff")
+                client.wait(lambda r: r.get("alignedPatch") and r["splitPatch"] and r["inWorktree"])
+                client.query("auto-diff")
+                client.query("initial-size")
+                client.wait(lambda r: r.get("alignedPatch") and r["splitPatch"] and r["rows"] == 3)
+                result["diffLayouts"] = True
                 client.query("raw-view")
                 client.wait(lambda r: r.get("raw") and r["inWorktree"])
                 client.query("staged")
@@ -855,6 +887,13 @@ def exercise(executable, fixture, options):
                 client.query("open-head")
                 head = client.wait(lambda r: r.get("historyFiles") == 1 and not r["historyError"])
                 capture(client, options.capture, "detail")
+                client.query("open-commit-file")
+                client.wait(lambda r: r.get("historicalPatch") and r["numbered"] and r["alignedPatch"])
+                capture(client, options.capture, "commit-patch")
+                client.query("close-commit-file")
+                client.wait(lambda r: r.get("historySelected") == head["historySelected"] and not r["patch"]
+                            and r["historyFiles"] == 1)
+                result["historicalDiff"] = True
                 client.query("toggle-head")
                 collapsed = client.query()
                 assert collapsed["historySelected"] == "" and collapsed["historyFiles"] == -1
@@ -949,9 +988,14 @@ def exercise(executable, fixture, options):
         client.wait(lambda r: r["sidebar"] and not r.get("rows"))
         capture(client, options.capture, "narrow-list")
         assert not client.query("overview")["sidebar"]
-        client.wait(lambda r: r.get("rows") == 3 and r.get("patch"))
+        client.wait(lambda r: r.get("rows") == 0 and r.get("alignedPatch") and not r["splitPatch"])
+        client.query("show-files")
+        client.wait(lambda r: r.get("rows") == 3 and r["patch"])
+        assert client.query("next")["selected"]
+        client.wait(lambda r: r.get("rows") == 0 and r["inWorktree"] and r["alignedPatch"])
         result["sidebarControls"] = True
         client.query("wide")
+        client.wait(lambda r: r.get("rows") == 3 and r["inWorktree"] and r["alignedPatch"])
         # Switching the session may move an automatic inspector. A deliberate
         # sidebar selection remains independent until explicitly resumed.
         fixture.select("B")

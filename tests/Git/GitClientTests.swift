@@ -814,11 +814,24 @@ extension GitClientTests {
         XCTAssertEqual(details.files.count, 2)
         XCTAssertTrue(details.files.contains(CommitFile(path: initialName, additions: 3, deletions: 0)))
         XCTAssertTrue(details.files.contains(CommitFile(path: "picture.bin", additions: nil, deletions: nil)))
+        let first = try XCTUnwrap(details.files.first { $0.path == initialName })
+        let initialPatch = try text(await client.diff(worktree, commit: original, file: first))
+        XCTAssertTrue(initialPatch.contains("+a\n+b\n+c\n"))
+        XCTAssertFalse(initialPatch.contains("picture.bin"))
+        XCTAssertFalse(initialPatch.contains("working changes"))
+        let binary = try XCTUnwrap(details.files.first { $0.path == "picture.bin" })
+        guard case .notice = try await client.diff(worktree, commit: original, file: binary) else {
+            return XCTFail("A binary commit must not create a code preview")
+        }
         let renamed = try await client.commitDetails(worktree, commit: moved)
         XCTAssertEqual(renamed.body, "次行\n\n第二段")
         XCTAssertEqual(renamed.files, [
             CommitFile(path: destination, additions: 0, deletions: 0, originalPath: initialName)
         ])
+        let renamePatch = try text(await client.diff(worktree, commit: moved, file: renamed.files[0]))
+        XCTAssertTrue(renamePatch.contains("rename from "))
+        XCTAssertTrue(renamePatch.contains("rename to "))
+        XCTAssertFalse(renamePatch.contains("@@"))
         let fresh = try await client.history(worktree, skip: 0, limit: 1)
         let edited = try await client.commitDetails(worktree, commit: XCTUnwrap(fresh.first))
         XCTAssertEqual(edited.body, "")
@@ -848,6 +861,38 @@ extension GitClientTests {
             CommitFile(path: "side", additions: 1, deletions: 0)
         ])
         XCTAssertFalse(details.truncated)
+        let removed = try text(await client.diff(worktree, commit: merge, file: details.files[0]))
+        let added = try text(await client.diff(worktree, commit: merge, file: details.files[1]))
+        XCTAssertTrue(removed.contains("-one\n-two\n-three"))
+        XCTAssertTrue(added.contains("+from the side"))
+        XCTAssertFalse(added.contains("from main"))
+        XCTAssertFalse(removed.contains("from the side"))
+    }
+
+    func testCommitPatchRequiresALiteralDecodablePathAndAnObjectID() async throws {
+        let name = ":(glob)*.swift"
+        try write(name, "chosen\n")
+        try write("other.swift", "excluded\n")
+        try git("add", ".")
+        try git("commit", "-qm", "paths")
+        let worktree = try await tree()
+        let state = try await client.snapshot(worktree)
+        let object = try XCTUnwrap(state.commits.first)
+        let file = CommitFile(path: name, additions: 1, deletions: 0)
+        let content = try text(await client.diff(worktree, commit: object, file: file))
+        XCTAssertTrue(content.contains("+chosen"))
+        XCTAssertFalse(content.contains("excluded"))
+        for path in [Data([255]), Data("../file".utf8), Data("/root".utf8), Data([0])] {
+            let item = CommitFile(rawPath: path, additions: 1, deletions: 0)
+            guard case .notice = try await client.diff(worktree, commit: object, file: item) else {
+                return XCTFail("Invalid path unexpectedly produced a patch")
+            }
+        }
+        let invalid = Commit(hash: "HEAD", parents: [], author: "", date: Date(), subject: "")
+        do {
+            _ = try await client.diff(worktree, commit: invalid, file: file)
+            XCTFail("A moving ref is not an immutable commit")
+        } catch GitReadError.malformed { }
     }
 
     func testLargeCommitDetailsAreBoundedAndSafelyTruncated() async throws {

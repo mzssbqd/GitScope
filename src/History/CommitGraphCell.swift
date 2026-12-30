@@ -19,7 +19,7 @@ struct HistoryColumns {
         let gaps = CGFloat(max(0, min(lanes - 1, Self.visibleLanes)))
         // Row margins, two gaps, chevron and the graph's inset on each side.
         let room = max(0, width - 70 - 30)
-        spacing = max(16 * scale, min(21 * scale, floor((room - 322 * scale) / max(1, gaps))))
+        spacing = max(16 * scale, min(47 * scale, floor((room - 322 * scale) / max(1, gaps))))
         graphWidth = 30 + spacing * gaps
         available = max(0, room - spacing * gaps)
         separateRefs = available < 505 * scale
@@ -48,7 +48,7 @@ struct CommitGraphCell: View {
         Canvas { context, size in
             let center = size.height / 2
             let node = CGPoint(x: x(row.column), y: center)
-            let radius: CGFloat = (merge ? 6.5 : 5) * scale
+            let radius: CGFloat = (isHead || merge ? 7.2 : row.commit.refs.isEmpty ? 5 : 6.4) * scale
             let circle = CGRect(x: node.x - radius, y: node.y - radius, width: radius * 2, height: radius * 2)
 
             var tracks = context
@@ -61,7 +61,8 @@ struct CommitGraphCell: View {
             for lane in 0..<min(row.incomingCount, limit + 1) {
                 if lane < limit {
                     let top = CGPoint(x: x(lane), y: 0)
-                    stroke(&tracks, from: top, to: CGPoint(x: top.x, y: center), color: color(row.incomingColor(lane)))
+                    let ink = Self.trackColor(lane, index: row.incomingColor(lane))
+                    stroke(&tracks, from: top, to: CGPoint(x: top.x, y: center), color: ink)
                 }
                 if let target = row.destination(of: lane), min(lane, target) < limit {
                     connect(&tracks, origin: lane, target: target, size: size)
@@ -69,7 +70,7 @@ struct CommitGraphCell: View {
             }
             if row.hasIncoming && row.column >= limit {
                 stroke(&tracks, from: CGPoint(x: size.width - 1.5, y: center * 0.35), to: node,
-                       color: color(row.colorIndex), dashed: true)
+                       color: Self.color(row.colorIndex), dashed: true)
             }
             var clipped = false
             for target in row.parentColumns {
@@ -87,20 +88,21 @@ struct CommitGraphCell: View {
                     context.fill(Path(ellipseIn: dot), with: .color(.secondary))
                 }
             }
-            let fill = GraphicsContext.Shading.color(color(row.colorIndex))
+            let ink = Self.trackColor(row.column, index: row.colorIndex)
+            let fill = GraphicsContext.Shading.color(ink)
             if isHead || expanded {
                 let halo = Path(ellipseIn: circle.insetBy(dx: -4, dy: -4))
-                context.fill(halo, with: .color(color(row.colorIndex).opacity(0.16)))
+                context.fill(halo, with: .color(ink.opacity(0.16)))
             }
             context.fill(Path(ellipseIn: circle), with: .color(Ink.paper))
             if merge {
-                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2)
+                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2.5)
                 context.fill(Path(ellipseIn: circle.insetBy(dx: 4.1, dy: 4.1)), with: fill)
             } else if row.commit.parents.isEmpty {
                 context.fill(Path(roundedRect: circle, cornerRadius: 3), with: fill)
             } else {
-                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2)
-                if isHead || expanded {
+                context.stroke(Path(ellipseIn: circle), with: fill, lineWidth: 2.5)
+                if isHead || expanded || !row.commit.refs.isEmpty {
                     context.fill(Path(ellipseIn: circle.insetBy(dx: 1.8, dy: 1.8)), with: fill)
                 }
             }
@@ -124,11 +126,24 @@ struct CommitGraphCell: View {
     private func x(_ lane: Int) -> CGFloat { 15 + columns.spacing * CGFloat(min(lane, limit)) }
 
     private static let colors: [Color] = [
-        Ink.branch, Ink.violet, Ink.accent, Ink.gold,
-        Color(nsColor: .scope(0xc23572, 0xff8ac7)), Color(nsColor: .scope(0x096f73, 0x56d4dd)),
-        Color(nsColor: .scope(0x51780e, 0xb0d866)), Ink.red
+        Ink.chart, Ink.branch, Ink.violet, Ink.gold,
+        Color(nsColor: .scope(0xad2a60, 0xff8ac7)), Color(nsColor: .scope(0x096f73, 0x56d4dd)),
+        Color(nsColor: .scope(0x466b0e, 0xb0d866)), Ink.red
     ]
-    private func color(_ index: Int) -> Color { Self.colors[index % Self.colors.count] }
+    private static func color(_ index: Int) -> Color { colors[index % colors.count] }
+    // A side branch may reach the common parent first. Its curve keeps the
+    // side colour up to the junction, and the left rail stays continuous.
+    static func trackColor(_ lane: Int, index: Int) -> Color {
+        color(lane == 0 ? 0 : index)
+    }
+
+    static func referenceColor(_ index: Int, lane: Int) -> Color {
+        switch lane == 0 ? 0 : index {
+        case 0: Ink.accent
+        case 1: Ink.green
+        default: color(index)
+        }
+    }
 
     private func connect(_ context: inout GraphicsContext, origin: Int, target: Int, size: CGSize,
                          node: Bool = false) {
@@ -137,7 +152,10 @@ struct CommitGraphCell: View {
         let edge = size.width - 1.5
         let start = CGPoint(x: hiddenStart ? edge : x(origin), y: size.height * 0.5)
         let end = CGPoint(x: hiddenEnd ? edge : x(target), y: size.height * (hiddenEnd ? 0.85 : 1))
-        stroke(&context, from: start, to: end, color: color(row.outgoingColor(target)),
+        let ink = target == 0 && origin != 0
+            ? Self.color(node ? row.colorIndex : row.incomingColor(origin))
+            : Self.trackColor(target, index: row.outgoingColor(target))
+        stroke(&context, from: start, to: end, color: ink,
                dashed: hiddenStart || hiddenEnd || row.continuesBeyondPage)
     }
 
@@ -149,6 +167,6 @@ struct CommitGraphCell: View {
         line.addCurve(to: end, control1: CGPoint(x: start.x, y: middle),
                       control2: CGPoint(x: end.x, y: middle))
         context.stroke(line, with: .color(color),
-                       style: StrokeStyle(lineWidth: 1.9, lineCap: .round, dash: dashed ? [2.2, 3.5] : []))
+                       style: StrokeStyle(lineWidth: columns.spacing >= 24 ? 3 : 2, lineCap: .round, dash: dashed ? [2.2, 3.5] : []))
     }
 }
