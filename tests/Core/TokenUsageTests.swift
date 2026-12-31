@@ -342,3 +342,45 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(report.timeline.values[visible.upperBound - 2], 0)
     }
 }
+
+extension TokenUsageTests {
+    func testOneSessionAcrossEightWorktreesBalancesEveryPeriodAndTimeSlice() throws {
+        let trees = [main] + (1...7).map {
+            Worktree(root: "/linked-\($0)", gitDir: "/main/.git/worktrees/\($0)", commonDir: main.commonDir)
+        }
+        let session = TokenSession(id: "shared", cwd: main.root, tree: main, name: "跨工作树", archived: false)
+        let offsets: [Double] = [-40 * 86400, -14 * 86400, -3 * 86400, -86000, -4000, -3600, -60, -5]
+        var samples = [TokenSample]()
+        for (i, offset) in offsets.enumerated() {
+            var reading = sample(offset, Int64(i + 1))
+            reading.tree = trees[i]
+            samples.append(reading)
+        }
+        // Return to the launch tree after a counter reset.
+        samples.append(sample(0, 2))
+        let logs = [session.id: TokenLog(samples: samples)]
+        for period in TokenPeriod.allCases {
+            let report = try TokenReport(sessions: [session, session], logs: logs, period: period, now: end)
+            XCTAssertEqual(report.project.covered, 1)
+            XCTAssertEqual(report.worktrees.count, trees.count)
+            XCTAssertEqual(report.project.measurement?.lifetime.total, 120)
+            XCTAssertEqual(report.worktrees[main]?.measurement?.resets, 1)
+            for tree in trees {
+                let group = try XCTUnwrap(report.worktrees[tree])
+                XCTAssertEqual(group.sessions.map(\.id), [session.id])
+                XCTAssertEqual(group.measurement?.lifetime.total, tree == main ? 36 : 12)
+            }
+            var slices = report.timeline.values.indices.map(TokenSlice.interval)
+            for day in report.project.distribution.activeDays {
+                slices.append(.day(day))
+                slices += report.dates.hours(on: day).indices.map { .hour(day, $0) }
+            }
+            for slice in [nil] + slices.map(Optional.some) {
+                let merged = try report.worktrees.values.reduce(into: TokenCounts()) { sum, group in
+                    try sum.add(XCTUnwrap(group.counts(in: slice)))
+                }
+                XCTAssertEqual(merged, report.project.counts(in: slice), period.rawValue)
+            }
+        }
+    }
+}

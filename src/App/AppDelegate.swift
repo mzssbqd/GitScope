@@ -10,6 +10,8 @@ private final class MenuHost: NSHostingController<PopoverView> {
 
     override func viewWillAppear() {
         if noninteractive, let host = view.window {
+            // Keep AppKit from focusing the repository filter in an offscreen test popover.
+            host.initialFirstResponder = view
             host.ignoresMouseEvents = true
             host.alphaValue = 0
             host.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
