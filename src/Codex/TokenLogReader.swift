@@ -47,18 +47,26 @@ struct TokenSources: Equatable, Sendable {
 
 /// Lives only while the Token page is visible. Cache decoded counters, never JSONL text.
 actor TokenLogReader {
-    private struct Entry {
+    private struct Rollout: Sendable {
+        let stamp: DirectoryStamp
+        let session: TokenSession
+    }
+
+    private struct Entry: Sendable {
         let stamp: DirectoryStamp
         let cwd: String
         let log: TokenLog
     }
 
     private var cache: [String: Entry] = [:]
+    private var revision = 0
     private var profile: String?
     private var trees = [Worktree]()
     private var exclusions = [String]()
 
-    func report(for sources: TokenSources, period: TokenPeriod, now: Date = Date()) throws -> TokenReport {
+    func report(for sources: TokenSources, period: TokenPeriod, now: Date = Date()) async throws -> TokenReport {
+        revision &+= 1
+        let ticket = revision
         if sources.profile != profile || sources.trees != trees || sources.exclusions != exclusions {
             trees = sources.trees
             exclusions = sources.exclusions
@@ -68,15 +76,48 @@ actor TokenLogReader {
         let candidates = Dictionary(sources.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var logs: [String: TokenLog] = [:]
         var fresh: [String: Entry] = [:]
-        var incomplete = false
-        let decoder = CounterDecoder(paths: ActivityPaths(trees: trees, exclusions: exclusions))
-        guard !candidates.isEmpty else {
-            cache = [:]
-            return try TokenReport(sessions: [], logs: [:], period: period, now: now)
+        let scan = try Self.rollouts(in: sources.home, candidates: candidates)
+        var incomplete = scan.incomplete
+        var pending = [Rollout]()
+        for file in scan.files {
+            let path = file.stamp.path
+            if let saved = cache[path], saved.stamp == file.stamp, saved.cwd == file.session.cwd {
+                fresh[path] = saved
+            } else {
+                pending.append(file)
+            }
         }
-        guard let home = WorkspaceScope.physical(sources.home.path) else { throw CodexReadError.access }
-        for directory in ["sessions", "archived_sessions"] {
-            let root = home + "/" + directory
+        if !pending.isEmpty {
+            let decoded = try await Self.decode(pending, trees: trees, exclusions: exclusions)
+            try Task.checkCancellation()
+            guard ticket == revision else { throw CancellationError() }
+            if decoded.count != pending.count { incomplete = true }
+            for entry in decoded { fresh[entry.stamp.path] = entry }
+        }
+        // Preserve scan order for ties, independent of which worker finished first.
+        for file in scan.files {
+            let id = file.session.id
+            guard let log = fresh[file.stamp.path]?.log else { continue }
+            if let prior = logs[id] {
+                let old = prior.samples.last?.time ?? .distantPast
+                let new = log.samples.last?.time ?? .distantPast
+                if old > new || old == new && prior.samples.count >= log.samples.count { continue }
+            }
+            logs[id] = log
+        }
+        cache = fresh
+        return try TokenReport(sessions: sources.sessions, logs: logs, period: period, now: now,
+                               incompleteScan: incomplete)
+    }
+
+    private static func rollouts(in directory: URL, candidates: [String: TokenSession]) throws
+        -> (files: [Rollout], incomplete: Bool) {
+        guard !candidates.isEmpty else { return ([], false) }
+        var matches = [Rollout]()
+        var incomplete = false
+        guard let home = WorkspaceScope.physical(directory.path) else { throw CodexReadError.access }
+        for folder in ["sessions", "archived_sessions"] {
+            let root = home + "/" + folder
             var info = stat()
             guard lstat(root, &info) == 0 else {
                 if errno != ENOENT { incomplete = true }
@@ -91,9 +132,10 @@ actor TokenLogReader {
             }
             for case let url as URL in files {
                 try Task.checkCancellation()
-                let logURL = url.pathExtension == "zst" ? url.deletingPathExtension() : url
-                guard logURL.pathExtension == "jsonl" else { continue }
-                let name = logURL.deletingPathExtension().lastPathComponent
+                let filename = url.lastPathComponent
+                let suffix = filename.hasSuffix(".zst") ? ".jsonl.zst" : ".jsonl"
+                guard filename.hasSuffix(suffix) else { continue }
+                let name = filename.dropLast(suffix.count)
                 let id = String(name.suffix(36))
                 guard name == id || name.hasSuffix("-" + id), let session = candidates[id] else { continue }
                 let prefix = WorkspaceScope.stablePath(root) + "/"
@@ -101,29 +143,36 @@ actor TokenLogReader {
                 guard normalized.hasPrefix(prefix) else { incomplete = true; continue }
                 let path = root + "/" + normalized.dropFirst(prefix.count)
                 guard let stamp = DirectoryStamp(path) else { incomplete = true; continue }
-                let entry: Entry
-                if let saved = cache[path], saved.stamp == stamp, saved.cwd == session.cwd {
-                    entry = saved
-                } else {
-                    do {
-                        let log = try decoder.read(path: path, session: session)
-                        entry = Entry(stamp: stamp, cwd: session.cwd, log: log)
-                    } catch is CancellationError { throw CancellationError() }
-                    catch { incomplete = true; continue }
-                }
-                fresh[path] = entry
-                // The same rollout sometimes exists in both roots. Keep one coherent series.
-                if let prior = logs[id] {
-                    let old = prior.samples.last?.time ?? .distantPast
-                    let new = entry.log.samples.last?.time ?? .distantPast
-                    if old > new || old == new && prior.samples.count >= entry.log.samples.count { continue }
-                }
-                logs[id] = entry.log
+                matches.append(Rollout(stamp: stamp, session: session))
             }
         }
-        cache = fresh
-        return try TokenReport(sessions: sources.sessions, logs: logs, period: period, now: now,
-                               incompleteScan: incomplete)
+        return (matches, incomplete)
+    }
+
+    /// Each worker owns its parser and path cache. Limit concurrent decompression windows.
+    private static func decode(_ pending: [Rollout], trees: [Worktree], exclusions: [String]) async throws -> [Entry] {
+        let workers = min(4, pending.count)
+        return try await withThrowingTaskGroup(of: [Entry].self) { group in
+            for index in 0..<workers {
+                group.addTask {
+                    let decoder = CounterDecoder(paths: ActivityPaths(trees: trees, exclusions: exclusions))
+                    var entries = [Entry]()
+                    for i in stride(from: index, to: pending.count, by: workers) {
+                        try Task.checkCancellation()
+                        let job = pending[i]
+                        do {
+                            let log = try decoder.read(path: job.stamp.path, session: job.session)
+                            entries.append(Entry(stamp: job.stamp, cwd: job.session.cwd, log: log))
+                        } catch is CancellationError { throw CancellationError() }
+                        catch { continue }
+                    }
+                    return entries
+                }
+            }
+            var results = [Entry]()
+            for try await entries in group { results.append(contentsOf: entries) }
+            return results
+        }
     }
 }
 
@@ -235,25 +284,47 @@ private final class CounterDecoder {
         struct Info: Decodable { let total_token_usage: TokenCounts? }
     }
 
+    private enum RecordKind { case header, activity, counter, other }
+
     private let decoder = JSONDecoder()
-    private let seconds = ISO8601DateFormatter()
-    private let fractional: ISO8601DateFormatter = {
-        let format = ISO8601DateFormatter()
-        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return format
-    }()
-    private let meta = Data(#""session_meta""#.utf8)
-    private let counter = Data(#""token_count""#.utf8)
-    private let event = Data(#""event_msg""#.utf8)
-    private let item = Data(#""item_completed""#.utf8)
-    private let command = Data(#""CommandExecution""#.utf8)
-    private let edit = Data(#""FileChange""#.utf8)
-    private let task = Data(#""task_started""#.utf8)
-    private let context = Data(#""turn_context""#.utf8)
+    private let seconds = Date.ISO8601FormatStyle()
+    private let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private let lineLimit = 1_048_576
 
     private func date(_ text: String) -> Date? {
-        fractional.date(from: text) ?? seconds.date(from: text)
+        (try? fractional.parse(text)) ?? (try? seconds.parse(text))
+    }
+
+    /// Skip common message and tool-output envelopes without scanning their bodies.
+    /// Match longer or reordered records on the slow path. The decoder checks all types.
+    private func classify(_ line: Data) -> RecordKind {
+        line.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            guard let base = bytes.baseAddress else { return .other }
+            func has(_ marker: StaticString, _ limit: Int) -> Bool {
+                memmem(base, min(bytes.count, limit), marker.utf8Start, marker.utf8CodeUnitCount) != nil
+            }
+            let prefix = 512
+            if has(#""response_item""#, prefix) { return .other }
+            if has(#""session_meta""#, prefix) { return .header }
+            if has(#""token_count""#, prefix) && has(#""event_msg""#, prefix) { return .counter }
+            if paths.trees.count > 1 {
+                if has(#""task_started""#, prefix) || has(#""turn_context""#, prefix) { return .activity }
+                if has(#""item_completed""#, prefix) {
+                    if has(#""CommandExecution""#, prefix) || has(#""FileChange""#, prefix) { return .activity }
+                    if has(#""AgentMessage""#, prefix) || has(#""UserMessage""#, prefix) ||
+                        has(#""Reasoning""#, prefix) || has(#""FunctionCallOutput""#, prefix) { return .other }
+                }
+            }
+            guard bytes.count > prefix else { return .other }
+            if has(#""token_count""#, bytes.count) && has(#""event_msg""#, bytes.count) { return .counter }
+            if has(#""session_meta""#, bytes.count) { return .header }
+            if paths.trees.count > 1 && (has(#""turn_context""#, bytes.count) || has(#""task_started""#, bytes.count) ||
+                (has(#""item_completed""#, bytes.count) &&
+                    (has(#""CommandExecution""#, bytes.count) || has(#""FileChange""#, bytes.count)))) {
+                return .activity
+            }
+            return .other
+        }
     }
 
     func read(path: String, session: TokenSession) throws -> TokenLog {
@@ -288,26 +359,24 @@ private final class CounterDecoder {
                 log.parent = header.payload.forked_from_id
                 return
             }
+            let kind = classify(line)
             if oversized {
-                if line.prefix(512).range(of: counter) != nil { log.partial = true }
+                if kind == .counter { log.partial = true }
                 return
             }
-            if line.range(of: meta) != nil, let header = try? decoder.decode(Header.self, from: line),
-               header.type == "session_meta" {
-                location.reset()
-                // A copied ancestor header must not move subsequent events to another checkout.
-                if log.parent == nil, header.payload.id != session.id { log.parent = header.payload.id }
-                return
-            }
-            if paths.trees.count > 1 {
-                let prefix = line.prefix(1024)
-                if prefix.range(of: task) != nil || prefix.range(of: context) != nil ||
-                    (prefix.range(of: item) != nil && (prefix.range(of: command) != nil || prefix.range(of: edit) != nil)),
-                   let activity = try? decoder.decode(Activity.self, from: line) {
-                    location.observe(activity)
+            switch kind {
+            case .other: return
+            case .header:
+                if let header = try? decoder.decode(Header.self, from: line), header.type == "session_meta" {
+                    location.reset()
+                    if log.parent == nil, header.payload.id != session.id { log.parent = header.payload.id }
                 }
+                return
+            case .activity:
+                if let activity = try? decoder.decode(Activity.self, from: line) { location.observe(activity) }
+                return
+            case .counter: break
             }
-            guard line.range(of: counter) != nil, line.range(of: event) != nil else { return }
             guard let record = try? decoder.decode(Event.self, from: line) else {
                 log.partial = true
                 return
@@ -326,7 +395,8 @@ private final class CounterDecoder {
                 guard let base = bytes.baseAddress else { return }
                 var offset = 0
                 while offset < bytes.count {
-                    let end = memchr(base + offset, 10, bytes.count - offset).map { base.distance(to: UnsafeRawPointer($0)) } ?? bytes.count
+                    let newline = memchr(base + offset, 10, bytes.count - offset)
+                    let end = newline.map { base.distance(to: UnsafeRawPointer($0)) } ?? bytes.count
                     if !oversized {
                         let limit = min(end, offset + lineLimit - line.count)
                         line.append((base + offset).assumingMemoryBound(to: UInt8.self), count: limit - offset)

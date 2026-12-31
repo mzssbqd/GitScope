@@ -994,3 +994,27 @@ extension CodexAdapterTests {
         XCTAssertNil(missing.project.measurement)
     }
 }
+
+extension CodexAdapterTests {
+    func testParallelTokenScanKeepsLongEnvelopesAndIndependentSessions() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        let padding = String(repeating: "x", count: 2048)
+        let command = completedItem(#"{"padding":"\#(padding)","type":"CommandExecution","status":"completed","cwd":"\#(linked.root)"}"#)
+        let counter = usageEvent(2, 120).replacingOccurrences(of: #""type":"token_count""#,
+                                                              with: #""extra":"\#(padding)","type":"token_count""#)
+        try writeLog(first, body: logHeader(first, main.root) + usageEvent(1, 80) + command + counter)
+        try writeLog(second, body: logHeader(second, main.root) + usageEvent(1, 30))
+        let reader = TokenLogReader()
+        let sources = try await adapter.tokenSources(in: [main, linked], bindings: [], exclusions: [])
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for period in [TokenPeriod.all, .hour, .all] {
+            let report = try await reader.report(for: sources, period: period, now: now)
+            XCTAssertEqual(report.project.covered, 2)
+            XCTAssertEqual(report.project.measurement?.lifetime.total, 158)
+            XCTAssertEqual(report.worktrees[linked]?.measurement?.period.total, period == .all ? 40 : 0)
+            XCTAssertEqual(report.worktrees[main]?.measurement?.lifetime.total, 118)
+            XCTAssertEqual(report.timeline.values.reduce(0, +), period == .all ? 158 : 0)
+        }
+    }
+}

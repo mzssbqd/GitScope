@@ -116,7 +116,10 @@ final class UsageBoard {
         revision &+= 1
         let ticket = revision
         defer {
-            if ticket == revision && Task.isCancelled { clear(keepingDisclosure: true) }
+            // A period change cancels this task before its replacement can reuse the log cache.
+            if ticket == revision && Task.isCancelled && request.period == period {
+                clear(keepingDisclosure: true)
+            }
         }
         report = nil
         error = nil
