@@ -609,11 +609,14 @@ def concurrent_sessions(client, fixture, destination):
         history.close()
 
 
-def usage_log(meta, thread, root, samples, archived=False):
+def usage_log(meta, thread, root, samples, archived=False, worktree=None):
     folder = meta / ("archived_sessions" if archived else "sessions/2026/12/25")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ("rollout-check-%s.jsonl" % thread)
     lines = [dict(type="session_meta", payload=dict(cwd=str(root), id=thread))]
+    if worktree:
+        item = dict(type="CommandExecution", status="completed", cwd=worktree.as_uri())
+        lines.append(dict(type="event_msg", payload=dict(type="item_completed", thread_id=thread, item=item)))
     for age, inputs, cached, outputs in samples:
         usage = dict(input_tokens=inputs, cached_input_tokens=cached, output_tokens=outputs,
                      reasoning_output_tokens=outputs // 4, total_tokens=inputs + outputs)
@@ -628,7 +631,7 @@ def current_editors(client, fixture, history, other, destination):
     """Verify concurrent edits in the drawer, time filters and independent log lifetimes."""
     db = fixture.thread_db
     main_name, linked_name = "改进时间轴的本地刷新", "日历交互"
-    db.execute("UPDATE threads SET name=? WHERE id=?", (linked_name, fixture.ids["H"]))
+    db.execute("UPDATE threads SET name=?,cwd=? WHERE id=?", (linked_name, str(fixture.a), fixture.ids["H"]))
     db.execute("UPDATE threads SET name='检查编译环境' WHERE id=?", (other,))
     db.execute("UPDATE threads SET updated_at=?", (int(time.time()),))
     db.commit()
@@ -668,7 +671,7 @@ def current_editors(client, fixture, history, other, destination):
         usage_log(fixture.meta, fixture.ids["A"], fixture.a, [(7200, 400, 100, 50), (10, 900, 400, 100)]),
         usage_log(fixture.meta, fixture.ids["A"], fixture.a, [(7200, 400, 100, 50)], archived=True),
         usage_log(fixture.meta, old, fixture.a, [(8000, 200, 10, 10)], archived=True),
-        usage_log(fixture.meta, fixture.ids["H"], fixture.calendar, [(30, 300, 250, 50)]),
+        usage_log(fixture.meta, fixture.ids["H"], fixture.a, [(30, 300, 250, 50)], worktree=fixture.calendar),
         usage_log(fixture.meta, fixture.ids["B"], fixture.b, [(10, 10000, 500, 100)])]
     before = [path.read_bytes() for path in paths]
     client.query("wide")
@@ -718,7 +721,8 @@ def current_editors(client, fixture, history, other, destination):
     client.wait(lambda r: r.get("usagePeriod") == "近 1 小时" and not r["usageSelected"] and r["usageScoped"]
                 and r["usageRows"] == [550, 350] and r["usageDelta"] == r["timelineTotal"] == 900 and r["usageCached"] == 550)
     capture(client, destination, "worktree-usage")
-    usage_log(fixture.meta, fixture.ids["H"], fixture.calendar, [(30, 300, 250, 50), (8, 320, 250, 50)])
+    usage_log(fixture.meta, fixture.ids["H"], fixture.a, [(30, 300, 250, 50), (8, 320, 250, 50)],
+              worktree=fixture.calendar)
     client.query("usage-refresh")
     client.wait(lambda r: r.get("usageTotal") == 1580 and r["usageDelta"] == r["timelineTotal"] == 920
                 and r["usageScoped"])

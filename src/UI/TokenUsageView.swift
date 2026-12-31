@@ -254,7 +254,7 @@ struct UsageInfo: View {
             if incomplete {
                 Label("部分日志未能读取", systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold)
             }
-            Text("按本机日志统计，派生会话扣除继承用量。Token 用量不代表账户额度或积分。")
+            Text("按编辑路径和命令执行目录估算各工作树的用量。派生会话扣除继承用量。Token 用量不代表账户额度或积分。")
                 .foregroundStyle(Ink.muted)
         }.font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
             .padding(19).frame(width: 376, alignment: .leading).foregroundStyle(Ink.main).background(Ink.paper)

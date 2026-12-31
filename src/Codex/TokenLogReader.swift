@@ -8,12 +8,16 @@ struct TokenSources: Equatable, Sendable {
     let home: URL
     let profile: String
     let sessions: [TokenSession]
+    let trees: [Worktree]
+    let exclusions: [String]
 
     init(home: URL, threads: MetadataDatabase, owner: SessionKey, trees: [Worktree],
          exclusions: [String]) throws {
         self.home = home
         profile = owner.profile
         let paths = ActivityPaths(trees: trees, exclusions: exclusions)
+        self.trees = paths.trees
+        self.exclusions = exclusions
         let roots = Set(paths.trees.flatMap { [$0.root, WorkspaceScope.physical($0.root) ?? $0.root] })
         let json = String(decoding: try JSONEncoder().encode(Array(roots)), as: UTF8.self)
         try threads.validate(table: "threads", columns: ["creator_account_id", "creator_user_id"])
@@ -51,9 +55,13 @@ actor TokenLogReader {
 
     private var cache: [String: Entry] = [:]
     private var profile: String?
+    private var trees = [Worktree]()
+    private var exclusions = [String]()
 
     func report(for sources: TokenSources, period: TokenPeriod, now: Date = Date()) throws -> TokenReport {
-        if sources.profile != profile {
+        if sources.profile != profile || sources.trees != trees || sources.exclusions != exclusions {
+            trees = sources.trees
+            exclusions = sources.exclusions
             cache = [:]
             profile = sources.profile
         }
@@ -61,7 +69,7 @@ actor TokenLogReader {
         var logs: [String: TokenLog] = [:]
         var fresh: [String: Entry] = [:]
         var incomplete = false
-        let decoder = CounterDecoder()
+        let decoder = CounterDecoder(paths: ActivityPaths(trees: trees, exclusions: exclusions))
         guard !candidates.isEmpty else {
             cache = [:]
             return try TokenReport(sessions: [], logs: [:], period: period, now: now)
@@ -83,8 +91,9 @@ actor TokenLogReader {
             }
             for case let url as URL in files {
                 try Task.checkCancellation()
-                guard url.pathExtension == "jsonl" else { continue }
-                let name = url.deletingPathExtension().lastPathComponent
+                let logURL = url.pathExtension == "zst" ? url.deletingPathExtension() : url
+                guard logURL.pathExtension == "jsonl" else { continue }
+                let name = logURL.deletingPathExtension().lastPathComponent
                 let id = String(name.suffix(36))
                 guard name == id || name.hasSuffix("-" + id), let session = candidates[id] else { continue }
                 let prefix = WorkspaceScope.stablePath(root) + "/"
@@ -119,6 +128,88 @@ actor TokenLogReader {
 }
 
 private final class CounterDecoder {
+    private let paths: ActivityPaths
+
+    init(paths: ActivityPaths) { self.paths = paths }
+
+    // Only structured paths from completed tools can switch checkouts. Never search
+    // the command, its output, the patch body or a message for a repository name.
+    private struct Activity: Decodable {
+        let type: String
+        let payload: Payload
+        struct Payload: Decodable {
+            let type: String?
+            let thread_id: String?
+            let cwd: String?
+            let item: Item?
+        }
+        struct Item: Decodable {
+            let type: String
+            let status: String?
+            let cwd: String?
+            let changes: [String: Change]?
+        }
+        struct Change: Decodable { let move_path: String? }
+    }
+
+    private struct Location {
+        let session: TokenSession
+        let paths: ActivityPaths
+        var context: Worktree?
+        var last: Worktree?
+        var edits = Set<Worktree>()
+        var commands = Set<Worktree>()
+
+        mutating func reset() {
+            context = nil
+            last = nil
+            edits.removeAll()
+            commands.removeAll()
+        }
+
+        private func tree(_ value: String, file: Bool) -> Worktree? {
+            let path: String
+            if value.hasPrefix("file:") {
+                guard let url = URL(string: value), url.isFileURL, (url.host ?? "").isEmpty,
+                      url.query == nil, url.fragment == nil else { return nil }
+                path = url.path
+            } else { path = value }
+            guard !path.utf8.contains(0), let tree = paths.tree(for: path, file: file),
+                  tree.repositoryID == session.tree.repositoryID else { return nil }
+            return tree
+        }
+
+        mutating func observe(_ activity: Activity) {
+            let payload = activity.payload
+            if activity.type == "turn_context" {
+                context = payload.cwd.flatMap { tree($0, file: false) }
+                return
+            }
+            guard activity.type == "event_msg" else { return }
+            if payload.type == "task_started" { reset(); return }
+            guard payload.type == "item_completed", payload.thread_id == session.id,
+                  let item = payload.item, item.status == "completed" else { return }
+            switch item.type {
+            case "FileChange":
+                for (path, change) in item.changes ?? [:] {
+                    if let target = tree(path, file: true) { edits.insert(target) }
+                    if let move = change.move_path, let target = tree(move, file: true) { edits.insert(target) }
+                }
+            case "CommandExecution":
+                if let cwd = item.cwd, let target = tree(cwd, file: false) { commands.insert(target) }
+            default: break
+            }
+        }
+
+        mutating func sampleTree() -> Worktree {
+            let evidence = edits.isEmpty ? commands : edits
+            if !evidence.isEmpty { last = evidence.count == 1 ? evidence.first : nil }
+            edits.removeAll(keepingCapacity: true)
+            commands.removeAll(keepingCapacity: true)
+            return last ?? context ?? session.tree
+        }
+    }
+
     private struct Header: Decodable {
         let type: String
         let timestamp: String?
@@ -154,6 +245,11 @@ private final class CounterDecoder {
     private let meta = Data(#""session_meta""#.utf8)
     private let counter = Data(#""token_count""#.utf8)
     private let event = Data(#""event_msg""#.utf8)
+    private let item = Data(#""item_completed""#.utf8)
+    private let command = Data(#""CommandExecution""#.utf8)
+    private let edit = Data(#""FileChange""#.utf8)
+    private let task = Data(#""task_started""#.utf8)
+    private let context = Data(#""turn_context""#.utf8)
     private let lineLimit = 1_048_576
 
     private func date(_ text: String) -> Date? {
@@ -170,6 +266,7 @@ private final class CounterDecoder {
             throw CodexReadError.access
         }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        var location = Location(session: session, paths: paths)
         var verified = false
         var log = TokenLog()
         var line = Data()
@@ -197,9 +294,18 @@ private final class CounterDecoder {
             }
             if line.range(of: meta) != nil, let header = try? decoder.decode(Header.self, from: line),
                header.type == "session_meta" {
+                location.reset()
                 // A copied ancestor header must not move subsequent events to another checkout.
                 if log.parent == nil, header.payload.id != session.id { log.parent = header.payload.id }
                 return
+            }
+            if paths.trees.count > 1 {
+                let prefix = line.prefix(1024)
+                if prefix.range(of: task) != nil || prefix.range(of: context) != nil ||
+                    (prefix.range(of: item) != nil && (prefix.range(of: command) != nil || prefix.range(of: edit) != nil)),
+                   let activity = try? decoder.decode(Activity.self, from: line) {
+                    location.observe(activity)
+                }
             }
             guard line.range(of: counter) != nil, line.range(of: event) != nil else { return }
             guard let record = try? decoder.decode(Event.self, from: line) else {
@@ -212,27 +318,23 @@ private final class CounterDecoder {
                 log.partial = true
                 return
             }
-            log.samples.append(TokenSample(time: time, counts: counts))
+            log.samples.append(TokenSample(time: time, counts: counts, tree: location.sampleTree()))
         }
 
-        var remaining = info.st_size
-        let newline = Data([10])
-        while remaining > 0 {
-            try Task.checkCancellation()
-            guard let chunk = try file.read(upToCount: min(Int(remaining), 131_072)), !chunk.isEmpty else {
-                throw CodexReadError.transitioning
-            }
-            remaining -= off_t(chunk.count)
-            var offset = chunk.startIndex
-            while offset < chunk.endIndex {
-                let end = chunk.range(of: newline, in: offset..<chunk.endIndex)?.lowerBound ?? chunk.endIndex
-                if !oversized {
-                    let limit = min(end, offset + lineLimit - line.count)
-                    line.append(chunk[offset..<limit])
-                    oversized = limit < end
+        try TokenLogStream.read(file, size: info.st_size, compressed: path.hasSuffix(".zst")) { chunk in
+            try chunk.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                guard let base = bytes.baseAddress else { return }
+                var offset = 0
+                while offset < bytes.count {
+                    let end = memchr(base + offset, 10, bytes.count - offset).map { base.distance(to: UnsafeRawPointer($0)) } ?? bytes.count
+                    if !oversized {
+                        let limit = min(end, offset + lineLimit - line.count)
+                        line.append((base + offset).assumingMemoryBound(to: UInt8.self), count: limit - offset)
+                        oversized = limit < end
+                    }
+                    if end < bytes.count { try consume() }
+                    offset = end + 1
                 }
-                if end < chunk.endIndex { try consume() }
-                offset = end + 1
             }
         }
         try consume()

@@ -187,7 +187,7 @@ struct SidebarTree: View {
                         Spacer()
                         Image(systemName: "chart.bar.fill").foregroundStyle(Ink.accent)
                     }.padding(9).contentShape(Rectangle())
-                }.buttonStyle(HoverRowStyle()).help(name + " · 按启动目录查看会话用量")
+                }.buttonStyle(HoverRowStyle()).help(name + " · 查看会话在全部工作树的用量")
             }
         }.font(.system(size: 15, weight: .medium))
     }

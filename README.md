@@ -13,7 +13,7 @@
 
 ## 从源码构建
 
-安装 Xcode 后，以下命令会把当前工作树设为本机的更新来源，并将正式版安装到「应用程序」。
+首次构建时，Xcode 通过 Swift Package Manager 获取用于读取压缩日志的 Zstandard。以下命令会把当前工作树设为本机的更新来源，并将正式版安装到「应用程序」。
 
 ```sh
 git clone https://github.com/mzssbqd/GitScope.git

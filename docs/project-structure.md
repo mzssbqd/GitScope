@@ -23,7 +23,8 @@ GitScope/
 │   │   └── Models.swift          会话、工作树、绑定、状态、提交和解析结果
 │   ├── Codex/                    只读 SQLite 适配器、所有者范围及窗口证据
 │   │   ├── SessionIndex.swift    按当前任务的近期编辑路径核对工作树
-│   │   ├── TokenLogReader.swift  按账户、工作树和标识筛选本地 JSONL 并读取用量
+│   │   ├── TokenLogReader.swift  按账户和标识核对日志，根据编辑路径与命令执行目录分配用量
+│   │   ├── TokenLogStream.swift  分块读取 JSONL，按需在内存中解压 Zstandard 日志
 │   │   └── WorktreeActivity.swift 按任务状态、近期事件及实际工作树核对并行会话
 │   ├── Workspace/                工作树归属、移交判断及有界目录扫描
 │   ├── Git/                      系统 Git 进程、输出解析与只读查询
@@ -47,7 +48,7 @@ GitScope/
 │   │   ├── PatchComparison.swift 对齐增删行、定位行内变化和选区
 │   │   ├── PatchCanvas.swift     原生文本排版、同步滚动和改动分布
 │   │   └── SettingsView.swift    入口、外观、扫描、绑定和诊断
-│   ├── Resources/GitScope.icns   签入工程的原生图标
+│   ├── Resources/                原生应用图标和 Zstandard 许可声明
 │   └── Info.plist                菜单栏应用标志和构建标识
 ├── tests/                XCTest 测试，按模块分组，数据和仓库在运行时临时创建
 ├── scripts/              构建、安装、打包、隔离验收与图标源程序
@@ -69,7 +70,7 @@ GitScope/
 4. `RefreshCoordinator` 合并工作树读取，限制并发并优先处理当前选择。`GitProcess` 统一约束所有 Git 子进程。`RequestLedger` 在返回主线程时再次匹配选择序号、目标和请求号。文件事件在后台按路径合并，共用引用的工作树一起失效。
 5. `PopoverView` 只使用当前选择已核验的快照。点击改动路径或提交标题时，`AppDelegate.openPreview` 按工作树、原始路径字节或完整哈希再次核对目标。`OverviewView` 的 `BrowserState` 自动跟随单个已确认目标，手动浏览其他仓库时保持查看位置。收起仓库列表后，`ScopeRefresh` 不再刷新整个项目列表。`ChangeTable` 复用原生表格行，`DiffPane` 按文件、暂存区和快照取消过期差异。`HistoryReader` 固定当前 HEAD 或一组本地分支起点，每次读取 60 条提交。搜索保留图的父子连线，提交详情按需加载。
 6. 左侧抽屉或用量页打开时，`ActivityBoard` 每三秒核对一次编辑会话。`WorktreeActivity` 核对最近任务，`SessionIndex` 按最近 90 秒内成功编辑的路径匹配工作树，排除切换分支前的编辑。抽屉可查看其他仓库的编辑会话，用量统计只使用当前仓库核验过的工作树。
-7. 仅在「Token 用量」页，`UsageBoard` 每 15 秒独立复核用量。`CodexAdapter` 限定账户和工作树，`TokenLogReader` 校验日志标识后读取累计用量。`TokenLog.measure` 逐条计算有效增量，`TokenTimeline` 和 `TokenDistribution` 分别汇总滚动时段、本地日期和小时。点选日期或时段直接筛选内存里的汇总结果。切换仓库、关窗或离开用量页时释放日志缓存。
+7. 仅在「Token 用量」页，`UsageBoard` 每 15 秒独立复核用量。`CodexAdapter` 限定账户和工作树，`TokenLogReader` 校验日志标识后读取累计用量。`TokenLog.measure` 按会话计算有效增量，按每笔增量对应的工作树分别汇总。`TokenTimeline` 和 `TokenDistribution` 分别汇总滚动时段、本地日期和小时。点选日期或时段直接筛选内存里的汇总结果。切换仓库、关窗或离开用量页时释放日志缓存。
 8. `LocalStore` 串行、原子写入 GitScope 自有的 JSON。诊断只保存短期匿名编号。常用启动、测试、打包命令见[项目入口](../README.md)。
 
 ## 隔离验收选项

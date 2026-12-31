@@ -43,6 +43,7 @@
 		2CF6B1D12846CA82B5C6498A /* PatchPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F534275B596C2032E46BB2 /* PatchPages.swift */; };
 		2D29D777EF051916F6C912E9 /* TokenUsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09253CB211381C37F078EC34 /* TokenUsageView.swift */; };
 		2E646CAAF5A460E75783C270 /* PatchCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 593F2F0679446B59CDE3FF30 /* PatchCanvas.swift */; };
+		3149B2BED8793A256AF2718A /* libzstd in Frameworks */ = {isa = PBXBuildFile; productRef = 3BB349C56F13D98047A05D95 /* libzstd */; };
 		3517EBB30FC29A09E20ADF17 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AA7291AE7DA1724BFFF454 /* HistoryView.swift */; };
 		377C501A2BADF16ABA8A4199 /* CommitGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AABB218AFCDD44B86DD0D5B /* CommitGraphTests.swift */; };
 		3C6659D4CB8DF844C3468EE1 /* CodexWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05C48D5E337C1BAEBECA1283 /* CodexWindow.swift */; };
@@ -78,9 +79,12 @@
 		9EA2B852AAF18AB2651827D9 /* LibraryActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5BEF6831E068518D0A39DD /* LibraryActions.swift */; };
 		9F93A93D31B658F19AAE3EB4 /* ChangeTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC998E67082D4F5EF494A12 /* ChangeTable.swift */; };
 		A1D9F63ACEE68C982076A4C4 /* GitClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA2D2220C256CCFC5CB23C88 /* GitClientTests.swift */; };
+		A4F0F150BC0EEE1FBBC17F42 /* Zstandard-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5F478B1C038AD8D020519618 /* Zstandard-LICENSE.txt */; };
 		A6273DFD38C62AE2E3FC863E /* LibraryActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5BEF6831E068518D0A39DD /* LibraryActions.swift */; };
 		A7AFD28FDC564AB086FE6ACB /* RepositoryEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E326DE23970DB97A97C0063 /* RepositoryEventsTests.swift */; };
 		AB5D43209496F8E6D22BEF75 /* VisitSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3B1B208BAC81C5226BDB522 /* VisitSummary.swift */; };
+		ADAE94454A41F7C4160599B8 /* libzstd in Frameworks */ = {isa = PBXBuildFile; productRef = 0B676FAD61E5BB90FE4F50FA /* libzstd */; };
+		B12BDEE9B3231D376D753C6C /* TokenLogStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3094B4EC1ECD724BB565AC8B /* TokenLogStream.swift */; };
 		B3662701ABA824573BC8DCA4 /* PatchComparisonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEED3E367B54DBCD2E408D0 /* PatchComparisonTests.swift */; };
 		B52CF21A7E89F7F758E9FFA6 /* ScopeRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F1191F97A19782BFC7D661 /* ScopeRefresh.swift */; };
 		B8F4A520BFAB383209555329 /* DesktopReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F6019B192A80B10B54E2A52 /* DesktopReader.swift */; };
@@ -88,6 +92,7 @@
 		BFC423C7588AF9DF9B8E9235 /* ScopeRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F1191F97A19782BFC7D661 /* ScopeRefresh.swift */; };
 		C051E091501485E81B4E7309 /* SessionIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F71C188D05C0E6F7801D4B7 /* SessionIndex.swift */; };
 		C58EC4BD99DB4A6CE477309E /* ScopeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6537D6D4A9462E5356FDB1E9 /* ScopeModel.swift */; };
+		C8B4F4097EC4E8B0D21A3198 /* TokenLogStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3094B4EC1ECD724BB565AC8B /* TokenLogStream.swift */; };
 		C8C65353ABD29B4BA0573715 /* PopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D63112FE50F64E4B1D36C00 /* PopoverView.swift */; };
 		CCFF5B8DEDB5BB7B338E3D58 /* Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7DAAA46BF282BC192965548 /* Style.swift */; };
 		CEB172BF72702FC2E6BCDBBA /* ScopeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6537D6D4A9462E5356FDB1E9 /* ScopeModel.swift */; };
@@ -132,6 +137,7 @@
 		284E2264AC9C91DBDC8E6522 /* TokenUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsage.swift; sourceTree = "<group>"; };
 		287E7FA7F5AAAC1ACEDBBE15 /* GitParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitParser.swift; sourceTree = "<group>"; };
 		2D63112FE50F64E4B1D36C00 /* PopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverView.swift; sourceTree = "<group>"; };
+		3094B4EC1ECD724BB565AC8B /* TokenLogStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenLogStream.swift; sourceTree = "<group>"; };
 		38587D8069C61B67112A4A18 /* GitClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitClient.swift; sourceTree = "<group>"; };
 		3959FF9E7BE1C290294E20F6 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3AABB218AFCDD44B86DD0D5B /* CommitGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommitGraphTests.swift; sourceTree = "<group>"; };
@@ -145,6 +151,7 @@
 		5BB3D9D0F35037DC78F24517 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		5BC998E67082D4F5EF494A12 /* ChangeTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeTable.swift; sourceTree = "<group>"; };
 		5C115BB7122841097FA13B1C /* TokenActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenActivity.swift; sourceTree = "<group>"; };
+		5F478B1C038AD8D020519618 /* Zstandard-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Zstandard-LICENSE.txt"; sourceTree = "<group>"; };
 		5F57135D2DB84E363F315D75 /* TokenLogReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenLogReader.swift; sourceTree = "<group>"; };
 		61A460BAF1ACDF2819058BF0 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		6537D6D4A9462E5356FDB1E9 /* ScopeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopeModel.swift; sourceTree = "<group>"; };
@@ -189,6 +196,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0FFDB441B68CE1AD1525917E /* libsqlite3.tbd in Frameworks */,
+				ADAE94454A41F7C4160599B8 /* libzstd in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -197,6 +205,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F7B207B2925BC07AFF96F1BB /* libsqlite3.tbd in Frameworks */,
+				3149B2BED8793A256AF2718A /* libzstd in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -294,6 +303,7 @@
 				131CD1984658FF9364745448 /* MetadataDatabase.swift */,
 				3F71C188D05C0E6F7801D4B7 /* SessionIndex.swift */,
 				5F57135D2DB84E363F315D75 /* TokenLogReader.swift */,
+				3094B4EC1ECD724BB565AC8B /* TokenLogStream.swift */,
 				4D37A65051FFAC2D1DE4D11D /* WorktreeActivity.swift */,
 			);
 			path = Codex;
@@ -303,6 +313,7 @@
 			isa = PBXGroup;
 			children = (
 				D8E065ED734E1F78D20CECED /* GitScope.icns */,
+				5F478B1C038AD8D020519618 /* Zstandard-LICENSE.txt */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -441,6 +452,7 @@
 			);
 			name = GitScope;
 			packageProductDependencies = (
+				0B676FAD61E5BB90FE4F50FA /* libzstd */,
 			);
 			productName = GitScope;
 			productReference = B37DC3424E9099C222B5032B /* GitScope.app */;
@@ -459,6 +471,7 @@
 			);
 			name = GitScopeTests;
 			packageProductDependencies = (
+				3BB349C56F13D98047A05D95 /* libzstd */,
 			);
 			productName = GitScopeTests;
 			productReference = 9C37BD4E8762B09E2BD7A824 /* GitScopeTests.xctest */;
@@ -490,6 +503,9 @@
 			);
 			mainGroup = B84D093F0018B6C2A337F8FC;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A6AC270B615FCB7E580B28D9 /* XCRemoteSwiftPackageReference "zstd" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 353F34CD478830EB5CF87B0F /* Products */;
 			projectDirPath = "";
@@ -507,6 +523,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				01ABF9EDBDE5A2A332E0E2C5 /* GitScope.icns in Resources */,
+				A4F0F150BC0EEE1FBBC17F42 /* Zstandard-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -565,6 +582,7 @@
 				2405E8085509C08C9480A4E5 /* TokenActivity.swift in Sources */,
 				5C1F4C80DD426029317B5522 /* TokenCharts.swift in Sources */,
 				4C4B2BE2FF56F53C0169E831 /* TokenLogReader.swift in Sources */,
+				B12BDEE9B3231D376D753C6C /* TokenLogStream.swift in Sources */,
 				0CCD78E8F2DEB713DA879D3B /* TokenUsage.swift in Sources */,
 				0769443B2D12FB1D8A4FCD85 /* TokenUsageTests.swift in Sources */,
 				19C902EB375F0FF44D3B7FA1 /* TokenUsageView.swift in Sources */,
@@ -621,6 +639,7 @@
 				1FBF7EB4D0CA4144EE226052 /* TokenActivity.swift in Sources */,
 				0B774119814DEEA02319A78F /* TokenCharts.swift in Sources */,
 				048B726B6363164E24579C0C /* TokenLogReader.swift in Sources */,
+				C8B4F4097EC4E8B0D21A3198 /* TokenLogStream.swift in Sources */,
 				1E11955F06EAEFDFC929118D /* TokenUsage.swift in Sources */,
 				2D29D777EF051916F6C912E9 /* TokenUsageView.swift in Sources */,
 				DF1E500DDEFA296CBD15FBC7 /* UsageBoard.swift in Sources */,
@@ -875,6 +894,30 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A6AC270B615FCB7E580B28D9 /* XCRemoteSwiftPackageReference "zstd" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/facebook/zstd.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.5.7;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0B676FAD61E5BB90FE4F50FA /* libzstd */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A6AC270B615FCB7E580B28D9 /* XCRemoteSwiftPackageReference "zstd" */;
+			productName = libzstd;
+		};
+		3BB349C56F13D98047A05D95 /* libzstd */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A6AC270B615FCB7E580B28D9 /* XCRemoteSwiftPackageReference "zstd" */;
+			productName = libzstd;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 2F0BB8C6ED6D69C195006A2E /* Project object */;
 }

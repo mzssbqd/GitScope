@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import SQLite3
 import XCTest
+import libzstd
 
 /// These stores contain only synthetic routes and metadata. There is deliberately no title column.
 private final class FixtureStore {
@@ -911,5 +912,85 @@ extension CodexAdapterTests {
         XCTAssertEqual(result.project.measurement?.lifetime.total, 92)
         XCTAssertEqual(result.worktrees[linked]?.measurement?.period.total, 28)
         XCTAssertEqual(result.worktrees[linked]?.measurement?.estimatedBaseline, false)
+    }
+}
+
+extension CodexAdapterTests {
+    private func completedItem(_ item: String, thread: String? = nil) -> String {
+        #"{"type":"event_msg","payload":{"type":"item_completed","thread_id":"\#(thread ?? first)","item":\#(item)}}"# + "\n"
+    }
+
+    func testTokenReaderSplitsOneLaunchAcrossVerifiedWorktrees() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        let directory = URL(fileURLWithPath: linked.root).appendingPathComponent("网页 测试", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let command = completedItem(#"{"type":"CommandExecution","status":"completed","cwd":"\#(directory.absoluteString)"}"#)
+        let edit = completedItem(#"{"type":"FileChange","status":"completed","changes":{"\#(main.root)/a":{"type":"add"}}}"#)
+        let turn = #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        let start = logHeader(first, main.root) + usageEvent(1, 10)
+        let work = command + usageEvent(2, 25) + usageEvent(3, 45)
+        let finish = command + edit + usageEvent(4, 60) + command + usageEvent(5, 70) + turn + usageEvent(6, 90)
+        try writeLog(first, body: start + work + finish)
+
+        let reader = TokenLogReader()
+        let before = try await usage([main], reader: reader)
+        XCTAssertEqual(before.worktrees[main]?.measurement?.period.total, 94)
+        let report = try await usage([main, linked], reader: reader)
+        XCTAssertEqual(report.project.covered, 1)
+        XCTAssertEqual(report.project.measurement?.period.total, 94)
+        XCTAssertEqual(report.worktrees[main]?.measurement?.period.total, 49)
+        XCTAssertEqual(report.worktrees[linked]?.measurement?.period.total, 45)
+        XCTAssertEqual(report.worktrees[linked]?.sessions.map(\.id), [first])
+        XCTAssertEqual(report.worktrees[linked]?.sessions.first?.session.tree, linked)
+        let after = try await usage([main], reader: reader)
+        XCTAssertNil(after.worktrees[linked])
+        XCTAssertEqual(before.project.measurement, after.project.measurement)
+    }
+
+    func testTokenReaderIgnoresMisleadingAndAmbiguousPaths() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        let failed = completedItem(#"{"type":"CommandExecution","status":"failed","cwd":"\#(linked.root)"}"#)
+        let foreign = completedItem(#"{"type":"CommandExecution","status":"completed","cwd":"\#(linked.root)"}"#, thread: second)
+        let noise = completedItem(#"{"type":"AgentMessage","status":"completed","cwd":"\#(linked.root)"}"#)
+        let traversal = completedItem(#"{"type":"FileChange","status":"completed","changes":{"\#(linked.root)/../x":{}}}"#)
+        let mixed = completedItem(#"{"type":"FileChange","status":"completed","changes":{"\#(main.root)/a":{},"\#(linked.root)/b":{}}}"#)
+        let edit = completedItem(#"{"type":"FileChange","status":"completed","changes":{"\#(linked.root)/b":{}}}"#)
+        let body = logHeader(first, main.root) + failed + foreign + noise + traversal + usageEvent(1, 40)
+        try writeLog(first, body: body + edit + usageEvent(2, 50) + mixed + usageEvent(3, 80))
+        let report = try await usage([main, linked])
+        XCTAssertEqual(report.worktrees[main]?.measurement?.period.total, 74)
+        XCTAssertEqual(report.worktrees[linked]?.measurement?.period.total, 10)
+    }
+
+    func testCompressedRolloutSharesValidationDeduplicationAndAttribution() async throws {
+        let (main, linked, history) = try repositoryFixture()
+        defer { history.close() }
+        let start = logHeader(first, main.root) + usageEvent(1, 10)
+        let original = try writeLog(first, body: start)
+        let file = try writeLog(first, body: "", archived: true)
+        let compressed = file.appendingPathExtension("zst")
+        try FileManager.default.removeItem(at: file)
+        let edit = completedItem(#"{"type":"FileChange","status":"completed","changes":{"\#(linked.root)/b":{}}}"#)
+        let data = Data((start + String(repeating: "X", count: 400_000) + "\n" + edit + usageEvent(2, 70)).utf8)
+        var encoded = Data(count: ZSTD_compressBound(data.count))
+        let size = encoded.withUnsafeMutableBytes { target in
+            data.withUnsafeBytes { ZSTD_compress(target.baseAddress, target.count, $0.baseAddress, $0.count, 1) }
+        }
+        XCTAssertEqual(ZSTD_isError(size), 0)
+        try encoded.prefix(size).write(to: compressed)
+        let reader = TokenLogReader()
+        let report = try await usage([main, linked], reader: reader)
+        XCTAssertFalse(report.incompleteScan)
+        XCTAssertEqual(report.project.measurement?.period.total, 74)
+        XCTAssertEqual(report.worktrees[linked]?.measurement?.period.total, 60)
+        try encoded.prefix(size - 1).write(to: compressed)
+        let truncated = try await usage([main, linked], reader: reader)
+        XCTAssertTrue(truncated.incompleteScan)
+        XCTAssertEqual(truncated.project.measurement?.period.total, 14)
+        try FileManager.default.removeItem(at: original)
+        let missing = try await usage([main, linked], reader: reader)
+        XCTAssertNil(missing.project.measurement)
     }
 }

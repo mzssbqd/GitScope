@@ -54,7 +54,7 @@ final class UsageBoard {
         unavailableEditor = false
     }
 
-    /// A session may edit a sibling checkout. Token attribution follows its launch directory.
+    /// Open the complete session even if its usage spans several checkouts.
     func openEditor(_ id: String) {
         showProject()
         selection = nil

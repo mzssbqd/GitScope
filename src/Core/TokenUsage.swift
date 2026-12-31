@@ -70,6 +70,7 @@ struct TokenSession: Equatable, Identifiable, Sendable {
 struct TokenSample: Equatable, Sendable {
     let time: Date
     let counts: TokenCounts
+    var tree: Worktree? = nil
 }
 
 /// One bounded histogram for the project, built from the same accepted deltas as its total.
@@ -133,7 +134,7 @@ struct TokenLog: Sendable {
     /// Some forks copy the parent's events with new timestamps. Only compare parents
     /// already in this project's verified set. Never fetch a parent by an untrusted ID.
     func measure(from start: Date, through end: Date, parentLog: TokenLog?,
-                 onDelta: (Date, TokenCounts) throws -> Void = { _, _ in }) throws -> TokenMeasurement? {
+                 onDelta: (TokenSample, TokenCounts, Bool) throws -> Void = { _, _, _ in }) throws -> TokenMeasurement? {
         let eligible = samples.prefix { $0.time <= end }
         guard let first = eligible.first else { return nil }
         var result = TokenMeasurement(partial: partial)
@@ -156,21 +157,15 @@ struct TokenLog: Sendable {
         }
         var prior = inherited == 0 ? TokenCounts() : eligible[inherited - 1].counts
         for sample in eligible.dropFirst(inherited) {
-            var delta = sample.counts.subtracting(prior)
-            if sample.counts.total < prior.total {
-                delta = sample.counts
-                result.resets += 1
-            }
+            let reset = sample.counts.total < prior.total
+            let delta = reset ? sample.counts : sample.counts.subtracting(prior)
             guard delta.valid else {
                 result.partial = true
                 continue
             }
             prior = sample.counts
-            try result.lifetime.add(delta)
-            if sample.time >= start { try result.period.add(delta) }
-            if delta.total > 0 { try onDelta(sample.time, delta) }
-            if result.first == nil { result.first = sample.time }
-            result.last = sample.time
+            try result.record(delta, at: sample.time, from: start, reset: reset)
+            try onDelta(sample, delta, reset)
         }
         if result.first == nil, let last = eligible.last {
             result.first = last.time
@@ -189,6 +184,14 @@ struct TokenMeasurement: Equatable, Sendable {
     var resets = 0
     var estimatedBaseline = false
     var partial = false
+
+    mutating func record(_ delta: TokenCounts, at time: Date, from start: Date, reset: Bool) throws {
+        try lifetime.add(delta)
+        if time >= start { try period.add(delta) }
+        if reset { resets += 1 }
+        if first == nil { first = time }
+        last = time
+    }
 
     mutating func merge(_ other: Self) throws {
         try lifetime.add(other.lifetime)
@@ -240,6 +243,11 @@ struct TokenReport: Sendable {
     let dates: TokenCalendar
     let incompleteScan: Bool
 
+    private struct Portion {
+        var measurement = TokenMeasurement()
+        var distribution = TokenDistribution()
+    }
+
     init(sessions: [TokenSession], logs: [String: TokenLog], period: TokenPeriod, now: Date,
          incompleteScan: Bool = false, calendar: Calendar = .current) throws {
         self.period = period
@@ -251,26 +259,52 @@ struct TokenReport: Sendable {
         var chart = TokenTimeline(period: period, through: now, earliest: earliest, calendar: calendar)
         var seen = Set<String>()
         var rows = [SessionTokens]()
+        var byTree = [Worktree: [SessionTokens]]()
         for session in sessions where seen.insert(session.id).inserted {
             try Task.checkCancellation()
             let log = logs[session.id]
-            var distribution = TokenDistribution()
+            var portions = [Worktree: Portion]()
             var day: DateInterval?
+            // Subtract the previous counter once across the entire session. Switching
+            // checkouts must never restart the counter or replay inherited usage.
             let measurement = try log?.measure(from: start, through: now, parentLog: log?.parent.flatMap { logs[$0] }) {
-                if $0 >= (day?.end ?? .distantPast) { day = calendar.dateInterval(of: .day, for: $0) }
+                sample, delta, reset in
+                let tree = sample.tree ?? session.tree
+                let time = sample.time
+                try portions[tree, default: Portion()].measurement.record(delta, at: time, from: start, reset: reset)
+                guard delta.total > 0 else { return }
+                if time >= (day?.end ?? .distantPast) { day = calendar.dateInterval(of: .day, for: time) }
                 guard let day else { throw CodexReadError.invalid }
-                let interval = try chart.record($0, total: $1.total)
-                try distribution.record($1, at: $0, day: day.start, interval: interval)
+                let interval = try chart.record(time, total: delta.total)
+                try portions[tree, default: Portion()].distribution.record(delta, at: time, day: day.start, interval: interval)
+            }
+            if portions.isEmpty {
+                // Preserve missing logs and forks with only inherited readings.
+                let row = SessionTokens(session: session, measurement: measurement)
+                rows.append(row)
+                byTree[session.tree, default: []].append(row)
+                continue
+            }
+            var distribution = TokenDistribution()
+            for (tree, portion) in portions {
+                var part = portion.measurement
+                part.partial = measurement?.partial == true
+                part.estimatedBaseline = measurement?.estimatedBaseline == true
+                let scoped = TokenSession(id: session.id, cwd: session.cwd, tree: tree,
+                                          name: session.name, archived: session.archived)
+                byTree[tree, default: []].append(SessionTokens(session: scoped, measurement: part,
+                                                              distribution: portion.distribution))
+                try distribution.merge(portion.distribution)
             }
             rows.append(SessionTokens(session: session, measurement: measurement, distribution: distribution))
         }
-        rows.sort {
-            let left = $0.measurement?.last ?? .distantPast
-            let right = $1.measurement?.last ?? .distantPast
-            return left == right ? $0.id < $1.id : left > right
+        func recent(_ a: SessionTokens, _ b: SessionTokens) -> Bool {
+            let left = a.measurement?.last ?? .distantPast
+            let right = b.measurement?.last ?? .distantPast
+            return left == right ? a.id < b.id : left > right
         }
-        project = try TokenGroup(rows)
+        project = try TokenGroup(rows.sorted(by: recent))
         timeline = chart
-        worktrees = try Dictionary(grouping: rows, by: { $0.session.tree }).mapValues(TokenGroup.init)
+        worktrees = try byTree.mapValues { try TokenGroup($0.sorted(by: recent)) }
     }
 }

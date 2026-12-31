@@ -194,6 +194,13 @@ struct SessionUsageView: View {
     }
 
 
+    private func scopeTitle(_ id: String) -> String {
+        if let tree = usage.tree { return board.title(tree) }
+        let trees = report.worktrees.filter { $0.value.sessions.contains { $0.id == id } }.keys
+        if trees.count == 1, let tree = trees.first { return board.title(tree) }
+        return "\(trees.count) 棵工作树"
+    }
+
     private func composition(_ selected: SessionTokens?, list: UsageRanking) -> some View {
         let data = selected == nil ? group.measurement(in: usage.selection) : selected?.measurement(in: usage.selection)
         let range = usage.selection.map(report.describe) ?? report.period.rawValue
@@ -217,7 +224,8 @@ struct SessionUsageView: View {
                     IconButton("查看会话、所属工作树和精确用量", "info.circle") { info = true }
                         .foregroundStyle(Ink.muted)
                         .popover(isPresented: $info) {
-                            UsageInfo(title: name + " · " + board.title(selected.session.tree), data: data, incomplete: false, range: range)
+                            UsageInfo(title: name + " · " + scopeTitle(selected.id), data: data,
+                                      incomplete: false, range: range)
                         }
                 }
             }.frame(height: 34)
